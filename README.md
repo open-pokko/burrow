@@ -31,8 +31,8 @@ Your own computer stays out of it. If a burrow breaks, delete it and dig a new o
 You need Docker, and a running Open-Pokko.
 
 ```bash
-git clone https://github.com/open-pokko/pokko-burrow.git
-cd pokko-burrow
+git clone https://github.com/open-pokko/burrow.git
+cd burrow
 ./burrow new pip http://localhost:3000
 ```
 
@@ -138,7 +138,7 @@ docker build -t pokko-burrow .
 ## Related
 
 - [Open-Pokko](https://github.com/open-pokko/open-pokko): the crew itself
-- [Pokko Nest](https://github.com/open-pokko/pokko-nest): let your Poks work on *your* computer
+- [Pokko Nest](https://github.com/open-pokko/nest): let your Poks work on *your* computer
 
 ## License
 
