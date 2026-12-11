@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Manage burrows: one container each, with its own desktop and files.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+IMAGE=pokko-burrow
+
+usage() {
+  cat <<'HELP'
+Usage:
+  ./burrow new <name> <instance-url>   create a burrow and connect it
+  ./burrow list                        show your burrows
+  ./burrow logs <name>                 follow what happens inside
+  ./burrow stop <name>                 put it to sleep
+  ./burrow start <name>                wake it up
+  ./burrow update                      rebuild and restart every burrow
+  ./burrow rm <name>                   delete it, with its files
+
+Options (environment):
+  BURROW_MODE     bypass (default), auto, ask or plan
+  BURROW_MEMORY   memory limit, default 2g
+  BURROW_NETWORK  Docker network to join, e.g. the one of your Open-Pokko containers
+HELP
+  exit 1
+}
+
+full() {
+  [[ "${1:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,30}$ ]] || { echo "A name: letters, digits, - _ ." >&2; exit 1; }
+  echo "pokko-burrow-$1"
+}
+
+build() { docker build -t "$IMAGE" .; }
+
+start_container() { # name, mode, memory, network
+  docker run -d --name "pokko-burrow-$1" \
+    --label pokko.burrow="$1" --label pokko.mode="$2" --label pokko.memory="$3" --label pokko.network="$4" \
+    --network "$4" \
+    --restart unless-stopped \
+    --memory "$3" --shm-size 1g --pids-limit 1024 \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --add-host host.docker.internal:host-gateway \
+    -e BURROW_MODE="$2" -e TZ="${TZ:-$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed "s#.*zoneinfo/##")}" \
+    -v "pokko-burrow-$1:/home/pok" \
+    "$IMAGE" >/dev/null
+}
+
+case "${1:-}" in
+  new)
+    [[ $# -eq 3 ]] || usage
+    container=$(full "$2")
+    if docker inspect "$container" >/dev/null 2>&1; then echo "\"$2\" already exists." >&2; exit 1; fi
+    # "localhost" inside a container is the container itself.
+    url=$(sed -E 's#//(localhost|127\.0\.0\.1)([:/]|$)#//host.docker.internal\2#' <<<"$3")
+    network=${BURROW_NETWORK:-bridge}
+    build
+    tty=(-i); [[ -t 0 ]] && tty=(-it)
+    if ! docker run --rm "${tty[@]}" -e BURROW_EMAIL -e BURROW_PASSWORD \
+      --network "$network" --add-host host.docker.internal:host-gateway \
+      -v "$container:/home/pok" "$IMAGE" pokko-burrow pair "$url" "$2"; then
+      docker volume rm "$container" >/dev/null
+      if [[ "$url" == *host.docker.internal* ]]; then
+        port=$(sed -nE 's#.*host\.docker\.internal:([0-9]+).*#\1#p' <<<"$url")
+        echo "If the server is unreachable, your firewall may be blocking containers. With ufw:" >&2
+        echo "  sudo ufw allow in on docker0 to any port ${port:-80} proto tcp" >&2
+      fi
+      exit 1
+    fi
+    start_container "$2" "${BURROW_MODE:-bypass}" "${BURROW_MEMORY:-2g}" "$network"
+    echo "\"$2\" is running. In Open-Pokko, open a Pok's notebook and give it this computer."
+    ;;
+  list)
+    docker ps -a --filter label=pokko.burrow --format 'table {{.Label "pokko.burrow"}}\t{{.Status}}\t{{.Label "pokko.mode"}}'
+    ;;
+  logs) docker logs -f "$(full "${2:-}")" ;;
+  stop) docker stop "$(full "${2:-}")" >/dev/null && echo "\"$2\" is asleep." ;;
+  start) docker start "$(full "${2:-}")" >/dev/null && echo "\"$2\" is awake." ;;
+  update)
+    build
+    for name in $(docker ps -a --filter label=pokko.burrow --format '{{.Label "pokko.burrow"}}'); do
+      mode=$(docker inspect -f '{{index .Config.Labels "pokko.mode"}}' "pokko-burrow-$name")
+      memory=$(docker inspect -f '{{index .Config.Labels "pokko.memory"}}' "pokko-burrow-$name")
+      network=$(docker inspect -f '{{index .Config.Labels "pokko.network"}}' "pokko-burrow-$name")
+      docker rm -f "pokko-burrow-$name" >/dev/null
+      start_container "$name" "$mode" "$memory" "${network:-bridge}"
+      echo "\"$name\" updated."
+    done
+    ;;
+  rm)
+    container=$(full "${2:-}")
+    read -rp "Delete \"$2\" and all its files? [y/N] " answer
+    [[ "$answer" == [yY] ]] || exit 0
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker volume rm "$container" >/dev/null
+    echo "\"$2\" is gone. Also remove it in Open-Pokko, under \"Ordis\"."
+    ;;
+  *) usage ;;
+esac

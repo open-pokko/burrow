@@ -1,0 +1,6 @@
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 11
+XTerm*background: #17110F
+XTerm*foreground: #F8ECE2
+XTerm*cursorColor: #FF7A59
+XTerm*internalBorder: 8
