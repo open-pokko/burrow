@@ -1,0 +1,110 @@
+//! The link with the instance.
+
+use crate::actions::Job;
+use crate::policy::{judge, Mode, Verdict};
+use crate::{desktop, home, Config};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+fn agent(timeout: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
+/// A POST to the instance. Errors come back as readable sentences.
+pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u64) -> Result<Value, (u16, String)> {
+    let mut request = agent(timeout).post(&format!("{url}{path}"));
+    if let Some(token) = token {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.send_json(body).map_err(|e| (0, format!("Cannot reach the server ({e}).")))?;
+    let status = response.status().as_u16();
+    let json: Value = response.body_mut().with_config().limit(20_000_000).read_json().unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        Ok(json)
+    } else {
+        let message = json["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("The server answered {status}. Is it up to date?"));
+        Err((status, message))
+    }
+}
+
+fn handle(mode: Mode, job: &Value) -> Value {
+    let home = home();
+    let kind = job["kind"].as_str().unwrap_or("");
+    // Typed or clicked by the owner on the web: it's their burrow.
+    let from_user = job["from"] == "user";
+    let parsed = match Job::parse(kind, &job["args"], &home) {
+        Ok(parsed) => parsed,
+        Err(error) => return json!({ "error": error }),
+    };
+    let verdict = judge(mode, &parsed.action(), &home);
+    // The server only wants to know whether it has to ask first.
+    if job["check"] == true {
+        return match verdict {
+            Verdict::Allow => json!({ "verdict": "allow" }),
+            Verdict::Ask => json!({ "verdict": "ask" }),
+            Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
+        };
+    }
+    if !from_user {
+        match verdict {
+            Verdict::Deny(reason) => return json!({ "error": reason }),
+            Verdict::Ask if job["approved"] != true => return json!({ "error": "Cette action demande l'accord de l'utilisateur." }),
+            _ => {}
+        }
+    }
+    // The live view asks for a picture every second: not worth a log line.
+    if kind != "screen" {
+        println!("{} {}", if from_user { "you:" } else { "pok:" }, parsed.summary());
+    }
+    let acts_on_screen = matches!(parsed, Job::Input(_) | Job::Open(_));
+    let opens = matches!(parsed, Job::Open(_));
+    let mut result = parsed.execute(&home).unwrap_or_else(|error| json!({ "error": error }));
+    // A Pok needs to see what its action did.
+    if acts_on_screen && !from_user && result["error"].is_null() {
+        std::thread::sleep(Duration::from_millis(if opens { 3000 } else { 900 }));
+        if let Ok(screen) = desktop::screenshot() {
+            result["image"] = screen["image"].clone();
+        }
+    }
+    result
+}
+
+pub fn listen(config: Config, mode: Mode) {
+    let mut greeted = false;
+    let mut last_error = String::new();
+    loop {
+        let state = json!({ "mode": mode, "remote": true, "paused": false, "hello": !greeted });
+        match post(&config.url, "/api/nest/poll", Some(&config.token), state, 40) {
+            Ok(answer) => {
+                if !greeted {
+                    println!("Connected.");
+                }
+                greeted = true;
+                last_error.clear();
+                let job = answer["job"].clone();
+                if job.is_object() {
+                    let config = config.clone();
+                    // Each job on its own thread: a long command doesn't block the next one.
+                    std::thread::spawn(move || {
+                        let result = handle(mode, &job);
+                        let body = json!({ "id": job["id"], "result": result });
+                        let _ = post(&config.url, "/api/nest/result", Some(&config.token), body, 60);
+                    });
+                }
+            }
+            Err((status, message)) => {
+                greeted = false;
+                if message != last_error {
+                    eprintln!("{}", if status == 401 { "This burrow was removed from Open-Pokko. Create it again." } else { &message });
+                    last_error = message;
+                }
+                std::thread::sleep(Duration::from_secs(if status == 401 { 300 } else { 5 }));
+            }
+        }
+    }
+}

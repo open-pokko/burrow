@@ -1,0 +1,145 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Pokko Burrow: a computer of their own for your Poks" width="100%">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff7a59?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Rust-agent-ffc05c?style=flat-square" alt="Agent written in Rust">
+  <img src="https://img.shields.io/badge/Docker-required-8aa4ff?style=flat-square" alt="Needs Docker">
+  <img src="https://img.shields.io/badge/status-early-5fd6a0?style=flat-square" alt="Early stage">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-a-pok-can-do-in-there">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#safety">Safety</a>
+</p>
+
+---
+
+A **burrow** is a small Linux desktop running on your server, just for your [Poks](https://github.com/open-pokko/open-pokko). They browse, install things, write code and make a mess in there. You watch from your browser, and grab the mouse whenever you like.
+
+Your own computer stays out of it. If a burrow breaks, delete it and dig a new one.
+
+<p align="center">
+  <img src="docs/live.png" alt="The live desktop in Open-Pokko: a browser and a terminal running inside the burrow" width="100%">
+</p>
+
+## Quick start
+
+You need Docker, and a running Open-Pokko.
+
+```bash
+git clone https://github.com/open-pokko/pokko-burrow.git
+cd pokko-burrow
+./burrow new pip http://localhost:3000
+```
+
+The first build takes a few minutes. Then it asks for your Open-Pokko email and password, once.
+
+In Open-Pokko:
+
+1. Open a Pok's notebook and switch **Ordinateur** on. If you have several computers, pick this burrow.
+2. Ask it something: *« Va sur Wikipédia et fais-moi un fichier qui résume la page sur les terriers. »*
+3. Open the **Ordis** tab and click **Ouvrir le bureau** to watch.
+
+> [!TIP]
+> To let the Pok *see* the screen and click around, use a model that reads images. With a text-only model it can still use the terminal and files.
+
+## What a Pok can do in there
+
+| | |
+|---|---|
+| ⌨️ **Run commands** | A real shell, with Python, git, curl and friends |
+| 📁 **Keep files** | Its home folder survives restarts and updates |
+| 🌐 **Browse** | A real Chromium, with its cookies and sessions |
+| 👀 **See the screen** | Screenshots go to the model after every action |
+| 🖱️ **Click and type** | Mouse, keyboard and scrolling |
+
+And you can do all of it too, from the live view: log into a site for your Pok, solve a captcha, or fix what it got wrong.
+
+<p align="center">
+  <img src="docs/desktop.png" alt="The burrow's desktop" width="80%">
+</p>
+
+## Managing burrows
+
+One burrow per Pok, or one for the whole crew: your call.
+
+| Command | |
+|---|---|
+| `./burrow new <name> <url>` | Dig a new one and connect it |
+| `./burrow list` | See them all |
+| `./burrow logs <name>` | Follow what happens inside |
+| `./burrow stop <name>` / `start <name>` | Put it to sleep, wake it up |
+| `./burrow update` | Rebuild and restart every burrow, files kept |
+| `./burrow rm <name>` | Delete it, files included |
+
+A burrow uses about 35 MB of memory when idle, around 270 MB with a web page open. The image takes about 1.6 GB of disk, shared by all burrows.
+
+| Option | Default | |
+|---|---|---|
+| `BURROW_MODE` | `bypass` | `bypass` never asks, `ask` asks before every change, `auto` lets harmless things through, `plan` only looks |
+| `BURROW_MEMORY` | `2g` | Memory limit |
+| `BURROW_NETWORK` | `bridge` | Docker network to join, for instance the one of your Open-Pokko containers |
+
+```bash
+BURROW_MODE=ask ./burrow new careful-pip https://pok.example.com
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+  you([You]) -- watch and take over --> web[Open-Pokko]
+  pok([Your Pok]) -- tools --> web
+  subgraph burrow [Burrow container]
+    agent[pokko-burrow] --> desktop[Virtual desktop<br>Chromium · terminal · files]
+  end
+  agent -- "anything to do?" --> web
+```
+
+The burrow calls your instance and asks for work. **It opens no port**, so there is no VNC or SSH to secure, and it works behind any router.
+
+The mode is set where the burrow runs. The web interface cannot change it.
+
+## Safety
+
+The container runs as a normal user, with every Linux capability dropped and no way to gain privileges. The token it holds can only receive work: it cannot sign in to your account.
+
+Still, keep in mind:
+
+- **A container is not a virtual machine.** It is a good fence, not a vault.
+- **It has network access**, including to your local network.
+- **Whatever you sign into inside a burrow, your Pok can use.** Don't log into your bank in there.
+- **Web pages can try to trick an AI.** If that matters, use `BURROW_MODE=ask`.
+- Chromium runs without its own sandbox inside the container.
+
+## Troubleshooting
+
+**"Cannot reach the server" with a local instance.** Your firewall is probably blocking containers. With ufw, replace 3000 with your port:
+
+```bash
+sudo ufw allow in on docker0 to any port 3000 proto tcp
+```
+
+**The Pok says it cannot see the screen.** Choose a model that accepts images.
+
+**A site asks to prove you're human.** Open the live view and do it yourself. Poks don't try to get around it.
+
+## Development
+
+```bash
+cargo test
+docker build -t pokko-burrow .
+```
+
+## Related
+
+- [Open-Pokko](https://github.com/open-pokko/open-pokko): the crew itself
+- [Pokko Nest](https://github.com/open-pokko/pokko-nest): let your Poks work on *your* computer
+
+## License
+
+[MIT](LICENSE)

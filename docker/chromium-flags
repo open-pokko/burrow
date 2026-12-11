@@ -1,0 +1,2 @@
+# Chromium's own sandbox needs privileges the container does not have: the container is the sandbox.
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --test-type --no-first-run --no-default-browser-check --password-store=basic --start-maximized"

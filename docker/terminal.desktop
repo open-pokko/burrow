@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=xterm -geometry 100x28
+Icon=/usr/share/pixmaps/xterm-color_48x48.xpm
