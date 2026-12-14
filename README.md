@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff7a59?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Rust-agent-ffc05c?style=flat-square" alt="Agent written in Rust">
-  <img src="https://img.shields.io/badge/Docker-required-8aa4ff?style=flat-square" alt="Needs Docker">
-  <img src="https://img.shields.io/badge/status-early-5fd6a0?style=flat-square" alt="Early stage">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181c?style=flat-square&labelColor=35353b" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Rust-agent-18181c?style=flat-square&labelColor=35353b" alt="Agent written in Rust">
+  <img src="https://img.shields.io/badge/Docker-required-18181c?style=flat-square&labelColor=35353b" alt="Needs Docker">
+  <img src="https://img.shields.io/badge/status-early-18181c?style=flat-square&labelColor=35353b" alt="Early stage">
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ In Open-Pokko:
 
 1. Open a Pok's notebook and switch **Ordinateur** on. If you have several computers, pick this burrow.
 2. Ask it something: *« Va sur Wikipédia et fais-moi un fichier qui résume la page sur les terriers. »*
-3. Open the **Ordis** tab and click **Ouvrir le bureau** to watch.
+3. Open **Ordinateurs** and click **Ouvrir le bureau** to watch.
 
 > [!TIP]
 > To let the Pok *see* the screen and click around, use a model that reads images. With a text-only model it can still use the terminal and files.
