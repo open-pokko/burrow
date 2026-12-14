@@ -47,8 +47,8 @@ BURROW_NETWORK=open-pokko_default ./burrow new pip http://pokko:3000
 In Open-Pokko:
 
 1. Open a Pok's notebook and switch **Ordinateur** on. If you have several computers, pick this burrow.
-2. Ask it something: *« Va sur Wikipédia et fais-moi un fichier qui résume la page sur les terriers. »*
-3. Open **Ordinateurs** and click **Ouvrir le bureau** to watch.
+2. Ask it something: *“Go to Wikipedia and make me a file that sums up the page about burrows.”*
+3. Open **Computers** and click **Open the desktop** to watch.
 
 > [!TIP]
 > To let the Pok *see* the screen and click around, use a model that reads images. With a text-only model it can still use the terminal and files.
