@@ -38,6 +38,12 @@ cd burrow
 
 The first build takes a few minutes. Then it asks for your Open-Pokko email and password, once.
 
+If Open-Pokko runs in Docker on the same machine, join its network instead:
+
+```bash
+BURROW_NETWORK=open-pokko_default ./burrow new pip http://pokko:3000
+```
+
 In Open-Pokko:
 
 1. Open a Pok's notebook and switch **Ordinateur** on. If you have several computers, pick this burrow.
