@@ -1,0 +1,33 @@
+# Grouped updates once a month. Security fixes come on their own, right away.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+    groups:
+      small-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+    groups:
+      small-updates:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+    groups:
+      small-updates:
+        update-types: [minor, patch]

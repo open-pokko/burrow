@@ -141,6 +141,10 @@ cargo test
 docker build -t pokko-burrow .
 ```
 
+## Contributing
+
+Issues and pull requests are welcome: start with the [guide](https://github.com/open-pokko/.github/blob/main/CONTRIBUTING.md). Found a security problem? [Report it privately](https://github.com/open-pokko/.github/blob/main/SECURITY.md).
+
 ## Related
 
 - [Open-Pokko](https://github.com/open-pokko/open-pokko): the crew itself
