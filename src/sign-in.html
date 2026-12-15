@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Pokko Burrow</title>
+<style>
+  body { display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0B0B0D; color: #A1A1AA; font: 15px/1.6 Geist, system-ui, sans-serif; }
+  main { max-width: 400px; padding: 24px; text-align: center; }
+  svg { width: 72px; }
+  h1 { margin: 16px 0 24px; color: #F4F4F5; font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+  ol { margin: 0; padding: 0; list-style: none; counter-reset: n; text-align: left; border: 1px solid #222226; border-radius: 18px; }
+  li { display: flex; gap: 12px; padding: 14px 16px; counter-increment: n; }
+  li + li { border-top: 1px solid #222226; }
+  li::before { content: counter(n); color: #85858F; }
+  strong { color: #F4F4F5; font-weight: 500; }
+  p { margin: 24px 0 0; }
+  a { display: block; padding: 10px 24px; border-radius: 99px; background: #F4F4F5; color: #09090B; font-weight: 500; text-decoration: none; }
+  a:hover { background: #DDDDE0; }
+</style>
+<main>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 14c26 0 42 18 42 42 0 23-16 34-42 34S8 79 8 56c0-24 16-42 42-42Z" fill="#FF6B4A"/><path d="M50 15c0-8 5-12 12-12-1 8-5 12-12 12Z" fill="#FF6B4A"/><g fill="#161210"><ellipse cx="35" cy="50" rx="5" ry="8"/><ellipse cx="65" cy="50" rx="5" ry="8"/></g><path d="M42 66q8 8 16 0" fill="none" stroke="#161210" stroke-width="4.5" stroke-linecap="round"/></svg>
+  <h1>À toi de te connecter</h1>
+  <ol>
+    <li><span>Connecte-toi au site. Ton Pok ne pilote pas cette fenêtre.</span></li>
+    <li><span><strong>Ferme la fenêtre</strong> quand c’est fait : ton Pok reprend aussitôt.</span></li>
+  </ol>
+  <!--link-->
+</main>
+<script>
+  if (!/^fr/i.test(navigator.language)) {
+    document.documentElement.lang = "en";
+    document.querySelector("h1").textContent = "Your turn to sign in";
+    const [first, second] = document.querySelectorAll("li span");
+    first.textContent = "Sign in to the site. Your Pok doesn’t control this window.";
+    const link = document.querySelector("p a");
+    if (link) link.textContent = "Sign in →";
+    second.innerHTML = "<strong>Close the window</strong> when you’re done: your Pok carries on right away.";
+  }
+</script>

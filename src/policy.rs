@@ -33,6 +33,8 @@ pub enum Action<'a> {
     Open,
     /// Mouse and keyboard.
     Input,
+    /// A click or typing in a web page: `true` when it commits to something.
+    Page(bool),
 }
 
 const PLAN: &str = "Le terrier est en mode Plan : tu peux regarder, pas modifier. Propose ton plan à l'utilisateur.";
@@ -116,6 +118,14 @@ pub fn judge(mode: Mode, action: &Action, home: &Path) -> Verdict {
         Action::Open => Allow,
         // A click can do anything: there is no safe way to guess.
         Action::Input => Ask,
+        // In a web page we can tell: sending, paying or signing in asks, the rest doesn't.
+        Action::Page(sensitive) => {
+            if *sensitive {
+                Ask
+            } else {
+                Allow
+            }
+        }
     }
 }
 
@@ -191,6 +201,12 @@ mod tests {
         assert_eq!(judged(Mode::Ask, Action::Input), Verdict::Ask);
         assert_eq!(judged(Mode::Auto, Action::Input), Verdict::Ask);
         assert_eq!(judged(Mode::Bypass, Action::Input), Verdict::Allow);
+        // In a web page, only what commits to something asks.
+        assert_eq!(judged(Mode::Auto, Action::Page(true)), Verdict::Ask);
+        assert_eq!(judged(Mode::Auto, Action::Page(false)), Verdict::Allow);
+        assert_eq!(judged(Mode::Ask, Action::Page(false)), Verdict::Ask);
+        assert!(matches!(judged(Mode::Plan, Action::Page(false)), Verdict::Deny(_)));
+        assert_eq!(judged(Mode::Bypass, Action::Page(true)), Verdict::Allow);
     }
 
     #[test]

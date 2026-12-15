@@ -2,6 +2,7 @@
 
 use crate::desktop::{self, Input};
 use crate::policy::{resolve, Action};
+use crate::web::Web;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ pub enum Job {
     Run(String),
     Open(String),
     Input(Input),
+    Web(Web),
 }
 
 impl Job {
@@ -47,6 +49,7 @@ impl Job {
                 }
             }
             "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
+            web if web.starts_with("web_") => Job::Web(Web::parse(web, args)?),
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -61,6 +64,9 @@ impl Job {
             Job::Open(t) if t.starts_with("http") => Action::Open,
             Job::Open(t) => Action::Run(t),
             Job::Input(_) => Action::Input,
+            Job::Web(Web::Read { .. } | Web::Show | Web::Close | Web::SignIn(_) | Web::Say { .. } | Web::RecordStop) => Action::Look,
+            Job::Web(Web::Open(_) | Web::Back | Web::RecordStart(_)) => Action::Open,
+            Job::Web(web) => Action::Page(web.sensitive()),
         }
     }
 
@@ -74,11 +80,13 @@ impl Job {
             Job::Run(c) => format!("$ {c}"),
             Job::Open(t) => format!("open {t}"),
             Job::Input(input) => input.summary(),
+            Job::Web(web) => web.summary(),
         }
     }
 
-    pub fn execute(self, home: &Path) -> Result<Value, String> {
+    pub fn execute(self, home: &Path, instance: &str) -> Result<Value, String> {
         match self {
+            Job::Web(web) => crate::web::execute(web, instance),
             Job::Screen => desktop::screenshot(),
             Job::List(path) => list(&path),
             Job::Read(path) => read(&path),

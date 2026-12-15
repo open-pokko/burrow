@@ -7,6 +7,7 @@ mod actions;
 mod desktop;
 mod link;
 mod policy;
+mod web;
 
 use policy::Mode;
 use serde::{Deserialize, Serialize};

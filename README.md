@@ -59,7 +59,7 @@ In Open-Pokko:
 |---|---|
 | ⌨️ **Run commands** | A real shell, with Python, git, curl and friends |
 | 📁 **Keep files** | Its home folder survives restarts and updates |
-| 🌐 **Browse** | A real Chromium, with its cookies and sessions |
+| 🌐 **Browse** | A real Chromium, with its cookies and sessions. The Pok reads pages as text with numbered buttons (any model with tools will do), and can connect Gmail, Google Calendar and other services for you: you only sign in on the live desktop |
 | 👀 **See the screen** | Screenshots go to the model after every action |
 | 🖱️ **Click and type** | Mouse, keyboard and scrolling |
 

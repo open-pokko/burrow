@@ -2,7 +2,7 @@
 
 use crate::actions::Job;
 use crate::policy::{judge, Mode, Verdict};
-use crate::{desktop, home, Config};
+use crate::{desktop, home, web, Config};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u6
     }
 }
 
-fn handle(mode: Mode, job: &Value) -> Value {
+fn handle(mode: Mode, job: &Value, instance: &str) -> Value {
     let home = home();
     let kind = job["kind"].as_str().unwrap_or("");
     // Typed or clicked by the owner on the web: it's their burrow.
@@ -41,14 +41,26 @@ fn handle(mode: Mode, job: &Value) -> Value {
         Ok(parsed) => parsed,
         Err(error) => return json!({ "error": error }),
     };
+    // The browser is for Poks: the owner uses the live desktop.
+    if from_user && matches!(parsed, Job::Web(_)) {
+        return json!({ "error": "Le navigateur est réservé aux Poks : utilise le bureau en direct." });
+    }
     let verdict = judge(mode, &parsed.action(), &home);
     // The server only wants to know whether it has to ask first.
     if job["check"] == true {
-        return match verdict {
+        let mut answer = match verdict {
             Verdict::Allow => json!({ "verdict": "allow" }),
             Verdict::Ask => json!({ "verdict": "ask" }),
             Verdict::Deny(reason) => json!({ "verdict": "deny", "error": reason }),
         };
+        // So the user sees what they are agreeing to.
+        if let Job::Web(web) = &parsed {
+            if let Some((page, element)) = web.subject() {
+                answer["page"] = page.into();
+                answer["element"] = element.into();
+            }
+        }
+        return answer;
     }
     if !from_user {
         match verdict {
@@ -58,12 +70,12 @@ fn handle(mode: Mode, job: &Value) -> Value {
         }
     }
     // The live view asks for a picture every second: not worth a log line.
-    if kind != "screen" {
+    if kind != "screen" && !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
         println!("{} {}", if from_user { "you:" } else { "pok:" }, parsed.summary());
     }
     let acts_on_screen = matches!(parsed, Job::Input(_) | Job::Open(_));
     let opens = matches!(parsed, Job::Open(_));
-    let mut result = parsed.execute(&home).unwrap_or_else(|error| json!({ "error": error }));
+    let mut result = parsed.execute(&home, instance).unwrap_or_else(|error| json!({ "error": error }));
     // A Pok needs to see what its action did.
     if acts_on_screen && !from_user && result["error"].is_null() {
         std::thread::sleep(Duration::from_millis(if opens { 3000 } else { 900 }));
@@ -78,7 +90,7 @@ pub fn listen(config: Config, mode: Mode) {
     let mut greeted = false;
     let mut last_error = String::new();
     loop {
-        let state = json!({ "mode": mode, "remote": true, "paused": false, "hello": !greeted });
+        let state = json!({ "mode": mode, "remote": true, "paused": false, "web": web::find().is_some(), "hello": !greeted });
         match post(&config.url, "/api/nest/poll", Some(&config.token), state, 40) {
             Ok(answer) => {
                 if !greeted {
@@ -91,7 +103,7 @@ pub fn listen(config: Config, mode: Mode) {
                     let config = config.clone();
                     // Each job on its own thread: a long command doesn't block the next one.
                     std::thread::spawn(move || {
-                        let result = handle(mode, &job);
+                        let result = handle(mode, &job, &config.url);
                         let body = json!({ "id": job["id"], "result": result });
                         let _ = post(&config.url, "/api/nest/result", Some(&config.token), body, 60);
                     });
