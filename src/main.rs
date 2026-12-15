@@ -96,7 +96,22 @@ fn pair(url: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A burrow that Open-Pokko made itself arrives with its address and token: written once, then kept.
+fn adopt() -> Result<(), String> {
+    let (Ok(url), Ok(token)) = (std::env::var("BURROW_URL"), std::env::var("BURROW_TOKEN")) else { return Ok(()) };
+    let path = config_path();
+    if path.exists() || token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    let url = check_address(&url)?;
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&Config { url, token }).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())
+}
+
 fn run() -> Result<(), String> {
+    adopt()?;
     let text = std::fs::read_to_string(config_path()).map_err(|_| "This burrow is not connected yet: run `pokko-burrow pair <url> <name>`.")?;
     let config: Config = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     println!("Pokko Burrow is listening to {} (mode: {:?}).", config.url, mode());

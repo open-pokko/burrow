@@ -27,8 +27,11 @@ pub enum Web {
     Show,
     Close,
     /// The user signs in themselves, in an ordinary window nobody drives: some sites, Google first,
-    /// refuse to sign you in otherwise. The session stays in the profile.
-    SignIn(String),
+    /// refuse to sign you in otherwise. The session stays in the profile. With `email`, the address
+    /// is typed for them; with `wait` false, we come back at once with a picture of the desktop.
+    SignIn { url: String, email: String, wait: bool },
+    /// Waits for the user to close that window. `close`: they said they are done, close it ourselves.
+    SignInWait { close: bool },
     /// A note in the page telling the user what to do.
     Say { step: String, title: String, text: String },
     /// The user shows a task: opens the page, then notes what they click and type until `RecordStop`.
@@ -94,8 +97,14 @@ impl Web {
                 if !url.starts_with("https://") && !url.starts_with("http://") {
                     return Err("Il manque l'adresse de connexion.".into());
                 }
-                Web::SignIn(url)
+                let email = text("email").trim().to_string();
+                // Typed at the keyboard: an address only, never anything else.
+                if !email.is_empty() && !is_email(&email) {
+                    return Err("Ce n'est pas une adresse e-mail.".into());
+                }
+                Web::SignIn { url, email, wait: args["wait"] != false }
             }
+            "web_signin_wait" => Web::SignInWait { close: args["close"] == true },
             "web_say" => Web::Say { step: text("step"), title: text("title"), text: text("text") },
             "web_record_start" => {
                 let url = text("url").trim().to_string();
@@ -118,7 +127,8 @@ impl Web {
             Web::Back => "Navigateur : page précédente".into(),
             Web::Show => "Navigateur : te demande un coup de main".into(),
             Web::Close => "Navigateur : fermé".into(),
-            Web::SignIn(_) => "Navigateur : fenêtre de connexion".into(),
+            Web::SignIn { .. } => "Navigateur : fenêtre de connexion".into(),
+            Web::SignInWait { .. } => "Navigateur : attendre la connexion".into(),
             Web::Say { title, .. } => format!("Navigateur : {title}"),
             Web::RecordStart(_) => "Navigateur : enregistrer une tâche".into(),
             Web::RecordStop => "Navigateur : fin de l'enregistrement".into(),
@@ -234,8 +244,17 @@ fn browser() -> Result<std::process::Command, String> {
     Ok(command)
 }
 
+fn is_email(text: &str) -> bool {
+    let Some((name, domain)) = text.split_once('@') else { return false };
+    !name.is_empty()
+        && domain.contains('.')
+        && text.len() <= 120
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c))
+}
+
 /// Opens that window, with a first tab saying what to do. `url`: where to sign in, if known.
-pub fn open_for_user(url: Option<&str>) -> Result<(), String> {
+/// `direct`: straight to that page, no note first.
+fn open_window(url: Option<&str>, direct: bool) -> Result<(), String> {
     if signing_in() {
         return Ok(());
     }
@@ -247,23 +266,62 @@ pub fn open_for_user(url: Option<&str>) -> Result<(), String> {
     let mut command = browser()?;
     std::fs::write(&note, include_str!("sign-in.html").replace("<!--link-->", &link)).map_err(|e| e.to_string())?;
     // No background mode: closing the window must really close the browser.
-    command.args(["--disable-background-mode", "--new-window"]).arg(format!("file://{}", note.display()));
+    command.args(["--disable-background-mode", "--new-window"]);
+    match url {
+        Some(url) if direct => command.arg(url),
+        _ => command.arg(format!("file://{}", note.display())),
+    };
     let child = command.spawn().map_err(|e| format!("Le navigateur ne démarre pas : {e}"))?;
     *SIGN_IN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
     Ok(())
 }
 
-/// Waits for the user to close it.
-fn sign_in(url: &str) -> Result<Value, String> {
-    open_for_user(Some(url))?;
-    let end = Instant::now() + Duration::from_secs(330);
+/// Opens it on the sign-in page, types the address if we have it, and waits for the user to close it.
+fn sign_in(url: &str, email: &str, wait: bool) -> Result<Value, String> {
+    let fresh = !signing_in();
+    open_window(Some(url), !email.is_empty())?;
+    if fresh && !email.is_empty() {
+        // The page puts the cursor in the address field by itself; we type like a person would.
+        std::thread::sleep(Duration::from_secs(5));
+        let typed = std::process::Command::new("xdotool").args(["type", "--delay", "40", "--", email]).status().is_ok_and(|s| s.success())
+            && std::process::Command::new("xdotool").args(["key", "Return"]).status().is_ok_and(|s| s.success());
+        if !typed {
+            return Err("Je n'ai pas pu écrire l'adresse dans la fenêtre de connexion.".into());
+        }
+    }
+    if !wait {
+        std::thread::sleep(Duration::from_secs(4));
+        let mut answer = crate::desktop::screenshot().unwrap_or_else(|_| json!({}));
+        answer["output"] = json!("Fenêtre de connexion ouverte sur le bureau.");
+        return Ok(answer);
+    }
+    wait_for_user(330)
+}
+
+fn wait_for_user(seconds: u64) -> Result<Value, String> {
+    let end = Instant::now() + Duration::from_secs(seconds);
     while signing_in() {
         if Instant::now() > end {
             return Err("La fenêtre de connexion est restée ouverte. Connecte-toi, ferme-la, puis redemande-moi.".into());
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Ok(json!({ "output": "Fenêtre de connexion fermée." }))
+    Ok(json!({ "output": "Fenêtre de connexion fermée.", "closed": true }))
+}
+
+/// Closes the window the way a person would, so the browser saves the session first.
+fn end_sign_in() {
+    let mut window = SIGN_IN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(child) = window.as_mut() {
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let end = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < end && matches!(child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    window.take();
 }
 
 pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
@@ -271,8 +329,16 @@ pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
         close();
         return Ok(json!({ "output": "Navigateur fermé." }));
     }
-    if let Web::SignIn(url) = &web {
-        return sign_in(url);
+    if let Web::SignIn { url, email, wait } = &web {
+        return sign_in(url, email, *wait);
+    }
+    if let Web::SignInWait { close } = web {
+        if close {
+            end_sign_in();
+            return Ok(json!({ "output": "Fenêtre de connexion fermée.", "closed": true }));
+        }
+        // A short wait: the server asks again if needed.
+        return wait_for_user(100).or_else(|_| Ok(json!({ "output": "La fenêtre de connexion est encore ouverte.", "closed": false })));
     }
     if signing_in() {
         return Err("La fenêtre de connexion est ouverte : ferme-la pour que je continue.".into());
@@ -570,7 +636,7 @@ impl Chrome {
                 self.call("Page.bringToFront", json!({}), true)?;
             }
             // Handled before getting here.
-            Web::Close | Web::SignIn(_) => {}
+            Web::Close | Web::SignIn { .. } | Web::SignInWait { .. } => {}
             Web::RecordStart(url) => {
                 if same_server(&url, instance) {
                     return Err(OWN.into());
@@ -687,6 +753,16 @@ mod tests {
         assert!(same_server("https://pokko.example.com:443/a", "https://pokko.example.com"));
         assert!(!same_server("http://localhost:3000", "http://127.0.0.1:4040"));
         assert!(!same_server("https://example.com", "https://pokko.example.com"));
+    }
+
+    #[test]
+    fn only_an_email_address_is_typed_in_the_sign_in_window() {
+        let ok = Web::parse("web_signin", &json!({ "url": "https://accounts.google.com/", "email": "jo.doe+x@school.eu", "wait": false }));
+        assert!(matches!(ok, Ok(Web::SignIn { email, wait: false, .. }) if email == "jo.doe+x@school.eu"));
+        assert!(matches!(Web::parse("web_signin", &json!({ "url": "https://a.b/" })), Ok(Web::SignIn { wait: true, .. })));
+        for bad in ["jo; rm -rf ~", "pas une adresse", "a@b"] {
+            assert!(Web::parse("web_signin", &json!({ "url": "https://a.b/", "email": bad })).is_err(), "{bad}");
+        }
     }
 
     #[test]

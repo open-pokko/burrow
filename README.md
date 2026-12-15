@@ -44,6 +44,8 @@ If Open-Pokko runs in Docker on the same machine, join its network instead:
 BURROW_NETWORK=open-pokko_default ./burrow new pip http://pokko:3000
 ```
 
+Even simpler: let Open-Pokko make them. Add `burrows` to `COMPOSE_PROFILES` in Open-Pokko's `.env` and run `docker compose up -d`: you get a **Give it a desktop** switch when you create a Pok, and a **Create a desktop** button in **Computers**. It uses the published image, `ghcr.io/open-pokko/burrow`, and hands the burrow its address and token (`BURROW_URL`, `BURROW_TOKEN`), so there is nothing to pair.
+
 In Open-Pokko:
 
 1. Open a Pok's notebook and switch **Ordinateur** on. If you have several computers, pick this burrow.
@@ -59,7 +61,7 @@ In Open-Pokko:
 |---|---|
 | ⌨️ **Run commands** | A real shell, with Python, git, curl and friends |
 | 📁 **Keep files** | Its home folder survives restarts and updates |
-| 🌐 **Browse** | A real Chromium, with its cookies and sessions. The Pok reads pages as text with numbered buttons (any model with tools will do), and can connect Gmail, Google Calendar and other services for you: you only sign in on the live desktop |
+| 🌐 **Browse** | A real Chromium, with its cookies and sessions. The Pok reads pages as text with numbered buttons (any model with tools will do), and can connect Gmail, Google Calendar and other services for you, and sign in to your mail (Outlook, school or company SSO): it types your address, you approve on your phone, and you only type a password on the live desktop if one is asked for |
 | 👀 **See the screen** | Screenshots go to the model after every action |
 | 🖱️ **Click and type** | Mouse, keyboard and scrolling |
 
