@@ -13,6 +13,7 @@ Usage:
   ./burrow stop <name>                 put it to sleep
   ./burrow start <name>                wake it up
   ./burrow update                      rebuild and restart every burrow
+  ./burrow auto-update on|off|status   update by itself every night (git pull, then update)
   ./burrow rm <name>                   delete it, with its files
 
 Options (environment):
@@ -41,6 +42,73 @@ start_container() { # name, mode, memory, network
     -e BURROW_MODE="$2" -e TZ="${TZ:-$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed "s#.*zoneinfo/##")}" \
     -v "pokko-burrow-$1:/home/pok" \
     "$IMAGE" >/dev/null
+}
+
+update_all() {
+  build
+  for name in $(docker ps -a --filter label=pokko.burrow --format '{{.Label "pokko.burrow"}}'); do
+    mode=$(docker inspect -f '{{index .Config.Labels "pokko.mode"}}' "pokko-burrow-$name")
+    memory=$(docker inspect -f '{{index .Config.Labels "pokko.memory"}}' "pokko-burrow-$name")
+    network=$(docker inspect -f '{{index .Config.Labels "pokko.network"}}' "pokko-burrow-$name")
+    docker rm -f "pokko-burrow-$name" >/dev/null
+    start_container "$name" "$mode" "$memory" "${network:-bridge}"
+    echo "\"$name\" updated."
+  done
+}
+
+# Every night at 4: pull the new code and, only if there is some, rebuild and restart the burrows.
+auto_update() {
+  here=$(pwd)
+  unit=$HOME/.config/systemd/user
+  case "${1:-status}" in
+    on)
+      if systemctl --user show-environment >/dev/null 2>&1; then
+        mkdir -p "$unit"
+        cat >"$unit/pokko-burrow-update.service" <<UNIT
+[Unit]
+Description=Update the Pokko burrows
+
+[Service]
+Type=oneshot
+ExecStart=$here/burrow auto-update run
+UNIT
+        cat >"$unit/pokko-burrow-update.timer" <<UNIT
+[Unit]
+Description=Update the Pokko burrows every night
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+        systemctl --user daemon-reload
+        systemctl --user enable --now pokko-burrow-update.timer >/dev/null
+        echo "Burrows will update themselves every night around 4:00 (systemd timer)."
+      else
+        ( crontab -l 2>/dev/null | grep -v 'burrow auto-update run'; echo "0 4 * * * \"$here/burrow\" auto-update run >>\"$HOME/.pokko-burrow-update.log\" 2>&1" ) | crontab -
+        echo "Burrows will update themselves every night at 4:00 (cron)."
+      fi
+      ;;
+    off)
+      systemctl --user disable --now pokko-burrow-update.timer >/dev/null 2>&1 || true
+      rm -f "$unit/pokko-burrow-update.service" "$unit/pokko-burrow-update.timer"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      (crontab -l 2>/dev/null | grep -v 'burrow auto-update run' || true) | crontab - 2>/dev/null || true
+      echo "Automatic updates are off."
+      ;;
+    status)
+      if systemctl --user is-enabled pokko-burrow-update.timer >/dev/null 2>&1 || crontab -l 2>/dev/null | grep -q 'burrow auto-update run'; then echo "on"; else echo "off"; fi
+      ;;
+    run)
+      before=$(git rev-parse HEAD)
+      git pull --ff-only --quiet
+      if [[ "$(git rev-parse HEAD)" == "$before" ]]; then echo "Already up to date."; else update_all; fi
+      ;;
+    *) usage ;;
+  esac
 }
 
 case "${1:-}" in
@@ -73,17 +141,8 @@ case "${1:-}" in
   logs) docker logs -f "$(full "${2:-}")" ;;
   stop) docker stop "$(full "${2:-}")" >/dev/null && echo "\"$2\" is asleep." ;;
   start) docker start "$(full "${2:-}")" >/dev/null && echo "\"$2\" is awake." ;;
-  update)
-    build
-    for name in $(docker ps -a --filter label=pokko.burrow --format '{{.Label "pokko.burrow"}}'); do
-      mode=$(docker inspect -f '{{index .Config.Labels "pokko.mode"}}' "pokko-burrow-$name")
-      memory=$(docker inspect -f '{{index .Config.Labels "pokko.memory"}}' "pokko-burrow-$name")
-      network=$(docker inspect -f '{{index .Config.Labels "pokko.network"}}' "pokko-burrow-$name")
-      docker rm -f "pokko-burrow-$name" >/dev/null
-      start_container "$name" "$mode" "$memory" "${network:-bridge}"
-      echo "\"$name\" updated."
-    done
-    ;;
+  update) update_all ;;
+  auto-update) auto_update "${2:-status}" ;;
   rm)
     container=$(full "${2:-}")
     read -rp "Delete \"$2\" and all its files? [y/N] " answer

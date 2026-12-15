@@ -80,6 +80,7 @@ One burrow per Pok, or one for the whole crew: your call.
 | `./burrow logs <name>` | Follow what happens inside |
 | `./burrow stop <name>` / `start <name>` | Put it to sleep, wake it up |
 | `./burrow update` | Rebuild and restart every burrow, files kept |
+| `./burrow auto-update on` | Do it by itself every night around 4:00 (`git pull`, then the same as `update`, only when there is something new). `off` to stop, `status` to check |
 | `./burrow rm <name>` | Delete it, files included |
 
 A burrow uses about 35 MB of memory when idle, around 270 MB with a web page open. The image takes about 1.6 GB of disk, shared by all burrows.
