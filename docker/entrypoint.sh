@@ -3,7 +3,8 @@
 set -e
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 # Left over if the container stopped while the browser was open.
-rm -f "$HOME"/.config/chromium/Singleton*
+rm -f "$HOME"/.config/chromium/Singleton* "$HOME"/.config/pokko-burrow/browser/Singleton*
+# A new container is a new "computer" for Chromium: an old lock would make it refuse to start.
 
 Xvfb :1 -screen 0 1280x800x24 -nolisten tcp -noreset >/tmp/xvfb.log 2>&1 &
 for _ in $(seq 100); do
