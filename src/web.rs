@@ -23,6 +23,8 @@ pub enum Web {
     Click(Target),
     Type { target: Target, text: String, submit: bool },
     Back,
+    /// Puts a file of the burrow in a file field of the page.
+    Upload { target: Target, path: String },
     /// Brings the window forward, for the user to do something in it.
     Show,
     Close,
@@ -90,6 +92,13 @@ impl Web {
             "web_click" => Web::Click(target()?),
             "web_type" => Web::Type { target: target()?, text: text("text").chars().take(2000).collect(), submit: args["submit"] == true },
             "web_back" => Web::Back,
+            "web_upload" => {
+                let path = text("path");
+                if !path.starts_with('/') || path.contains("..") || !std::path::Path::new(&path).is_file() {
+                    return Err("Il faut le chemin complet d'un fichier du terrier, ex. /home/pok/Documents/cv.pdf.".into());
+                }
+                Web::Upload { target: target()?, path }
+            }
             "web_show" => Web::Show,
             "web_close" => Web::Close,
             "web_signin" => {
@@ -125,6 +134,7 @@ impl Web {
             Web::Click(t) => format!("Navigateur : cliquer sur {}", label(t.number)),
             Web::Type { target, .. } => format!("Navigateur : écrire dans {}", label(target.number)),
             Web::Back => "Navigateur : page précédente".into(),
+            Web::Upload { path, .. } => format!("Navigateur : envoyer le fichier {path}"),
             Web::Show => "Navigateur : te demande un coup de main".into(),
             Web::Close => "Navigateur : fermé".into(),
             Web::SignIn { .. } => "Navigateur : fenêtre de connexion".into(),
@@ -139,6 +149,8 @@ impl Web {
     pub fn sensitive(&self) -> bool {
         match self {
             Web::Click(t) => element(t.number).is_none_or(|e| e.click),
+            // A file leaves the burrow: always worth asking in the careful modes.
+            Web::Upload { .. } => true,
             Web::Type { target, submit, .. } => element(target.number).is_none_or(|e| e.typing || (*submit && e.post)),
             _ => false,
         }
@@ -710,6 +722,15 @@ impl Chrome {
                     self.call("Input.dispatchKeyEvent", down, true)?;
                     self.call("Input.dispatchKeyEvent", up, true)?;
                 }
+                self.settle()?;
+            }
+            Web::Upload { target, path } => {
+                if self.on_element(&target, "return e.tagName === 'INPUT' && e.type === 'file' ? 'file' : 'other';")?.as_str() != Some("file") {
+                    return Err("Cet élément n'est pas un champ de fichier : cherche celui qui dit « Parcourir », « Choisir un fichier » ou « Joindre ».".into());
+                }
+                let found = self.call("Runtime.evaluate", json!({ "expression": format!("document.querySelector('[data-pokko=\"{}\"]')", target.number) }), true)?;
+                let object = found["result"]["objectId"].as_str().ok_or("Élément introuvable : relis la page.")?.to_string();
+                self.call("DOM.setFileInputFiles", json!({ "files": [path], "objectId": object }), true)?;
                 self.settle()?;
             }
             Web::Back => {

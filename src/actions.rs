@@ -3,7 +3,9 @@
 use crate::desktop::{self, Input};
 use crate::policy::{resolve, Action};
 use crate::mail::Mail;
+use crate::screen::{Screen, APPS};
 use crate::web::Web;
+use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,12 @@ pub enum Job {
     Input(Input),
     Web(Web),
     Mail(Mail),
+    /// The screen as text, a click on a word, the applications.
+    Text(Screen),
+    /// A file of the burrow, sent whole to Open-Pokko (into the Pok's files).
+    FileGet(PathBuf),
+    /// A file from Open-Pokko, written in the burrow.
+    FilePut(PathBuf, Vec<u8>),
 }
 
 impl Job {
@@ -53,6 +61,12 @@ impl Job {
             "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
             web if web.starts_with("web_") => Job::Web(Web::parse(web, args)?),
             mail if mail.starts_with("mail_") => Job::Mail(Mail::parse(mail, args)?),
+            "file_get" => Job::FileGet(resolve(&need("path")?, home)),
+            "file_put" => {
+                let data = base64::engine::general_purpose::STANDARD.decode(args.get("base64").and_then(Value::as_str).unwrap_or("").as_bytes()).map_err(|_| "Fichier illisible.".to_string())?;
+                Job::FilePut(resolve(&need("path")?, home), data)
+            }
+            "screen_read" | "click_text" | "app" => Job::Text(Screen::parse(kind, args)?),
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -73,6 +87,18 @@ impl Job {
             // Opens Thunderbird with the user's address: like opening a page.
             Job::Mail(Mail::Setup { .. }) => Action::Open,
             Job::Mail(Mail::Status) => Action::Look,
+            // The user's own mail: reading it is like reading a file of theirs.
+            Job::FileGet(p) => Action::Read(p),
+            Job::FilePut(p, _) => Action::Write(p),
+            Job::Text(Screen::Read) => Action::Look,
+            Job::Text(Screen::ClickText { .. }) => Action::Input,
+            Job::Text(Screen::App { action, name }) => match action.as_str() {
+                "list" => Action::Look,
+                "open" if !APPS.iter().any(|(n, _)| n == name) => Action::Run(name),
+                "open" => Action::Open,
+                _ => Action::Input,
+            },
+            Job::Mail(Mail::List { .. } | Mail::Read(_)) => Action::Read(std::path::Path::new("~/.thunderbird")),
         }
     }
 
@@ -88,6 +114,9 @@ impl Job {
             Job::Input(input) => input.summary(),
             Job::Web(web) => web.summary(),
             Job::Mail(mail) => mail.summary(),
+            Job::Text(screen) => screen.summary(),
+            Job::FileGet(p) => format!("envoyer {} à Open-Pokko", p.display()),
+            Job::FilePut(p, _) => format!("recevoir {}", p.display()),
         }
     }
 
@@ -95,6 +124,23 @@ impl Job {
         match self {
             Job::Web(web) => crate::web::execute(web, instance),
             Job::Mail(mail) => mail.execute(),
+            Job::Text(screen) => screen.execute(),
+            Job::FileGet(path) => {
+                let size = std::fs::metadata(&path).map_err(|_| format!("Fichier introuvable : {}", path.display()))?.len();
+                if size > 25_000_000 {
+                    return Err("Fichier trop gros (25 Mo au maximum).".into());
+                }
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                Ok(json!({ "name": name, "size": size, "base64": base64::engine::general_purpose::STANDARD.encode(bytes) }))
+            }
+            Job::FilePut(path, data) => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+                Ok(json!({ "output": format!("Fichier reçu : {}", path.display()), "path": path.to_string_lossy() }))
+            }
             Job::Screen => desktop::screenshot(),
             Job::List(path) => list(&path),
             Job::Read(path) => read(&path),

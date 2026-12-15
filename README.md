@@ -63,8 +63,10 @@ In Open-Pokko:
 | 📁 **Keep files** | Its home folder survives restarts and updates |
 | 🌐 **Browse** | A real Chromium, with its cookies and sessions. The Pok reads pages as text with numbered buttons (any model with tools will do), and can connect Gmail, Google Calendar and other services for you, and sign in to your mail (Outlook, school or company SSO): it types your address, you approve on your phone, and you only type a password on the live desktop if one is asked for |
 | 📬 **Watch your mail** | Thunderbird, set up by the Pok with your address: you sign in once (number on your phone), then every new mail wakes the Pok up, which sends you login codes, magic links and what matters |
-| 👀 **See the screen** | Screenshots go to the model after every action |
-| 🖱️ **Click and type** | Mouse, keyboard and scrolling |
+| 🔎 **Search your mail** | Searches and reads Thunderbird's mailbox, and fetches the sign-in codes sites email to you, by itself |
+| 👀 **See the screen** | Screenshots for models that read images; for the others, the screen read as text (Tesseract) with the open windows |
+| 🖱️ **Click and type** | Click on a word seen on screen, open or bring an app to the front, mouse, keyboard and scrolling |
+| 📎 **Swap files** | Hands you what it downloaded, and attaches the files you send it to web forms |
 
 And you can do all of it too, from the live view: log into a site for your Pok, solve a captcha, or fix what it got wrong.
 
@@ -144,6 +146,8 @@ sudo ufw allow in on docker0 to any port 3000 proto tcp
 cargo test
 docker build -t pokko-burrow .
 ```
+
+End-to-end tests with a real burrow live in Open-Pokko: build the image as `pokko-burrow:latest`, then run `web/tests/e2e/run.sh` there.
 
 Adding an action for the Poks (a new job `kind`, a program on the desktop)? Follow the tool guide of Open-Pokko first: [`web/lib/server/OUTILS.md`](https://github.com/open-pokko/open-pokko/blob/main/web/lib/server/OUTILS.md) (in French). It explains how to make tools any model uses correctly, and how to test them end to end with a real burrow.
 

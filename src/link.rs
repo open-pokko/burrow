@@ -73,7 +73,7 @@ fn handle(mode: Mode, job: &Value, instance: &str) -> Value {
     if kind != "screen" && !(kind == "web_say" || kind == "web_read" && job["args"]["quiet"] == true) {
         println!("{} {}", if from_user { "you:" } else { "pok:" }, parsed.summary());
     }
-    let acts_on_screen = matches!(parsed, Job::Input(_) | Job::Open(_));
+    let acts_on_screen = matches!(parsed, Job::Input(_) | Job::Open(_) | Job::Text(crate::screen::Screen::ClickText { .. } | crate::screen::Screen::App { .. }));
     let opens = matches!(parsed, Job::Open(_));
     let mut result = parsed.execute(&home, instance).unwrap_or_else(|error| json!({ "error": error }));
     // A Pok needs to see what its action did.

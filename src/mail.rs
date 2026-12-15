@@ -14,6 +14,10 @@ pub enum Mail {
     /// Creates the account in Thunderbird and opens it, for the user to sign in.
     Setup { email: String, name: String, imap: String },
     Status,
+    /// The messages of a folder, newest first. `since`: seconds since 1970, 0 for all.
+    List { folder: String, query: String, since: i64, limit: usize },
+    /// One message in full, by its Message-ID.
+    Read(String),
 }
 
 fn profile() -> PathBuf {
@@ -57,6 +61,19 @@ impl Mail {
                 Ok(Mail::Setup { email, name, imap })
             }
             "mail_status" => Ok(Mail::Status),
+            "mail_list" => Ok(Mail::List {
+                folder: text("folder").chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).take(60).collect(),
+                query: text("query").chars().take(200).collect(),
+                since: args.get("since").and_then(Value::as_i64).unwrap_or(0),
+                limit: args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 100) as usize,
+            }),
+            "mail_read" => {
+                let id = text("id");
+                if id.is_empty() {
+                    return Err("Il manque l'identifiant du mail (id, donné par la liste).".into());
+                }
+                Ok(Mail::Read(id))
+            }
             other => Err(format!("Action inconnue : {other}.")),
         }
     }
@@ -65,6 +82,9 @@ impl Mail {
         match self {
             Mail::Setup { email, .. } => format!("Thunderbird : boîte {email}"),
             Mail::Status => "Thunderbird : état".into(),
+            Mail::List { query, .. } if !query.is_empty() => format!("Thunderbird : chercher « {query} »"),
+            Mail::List { .. } => "Thunderbird : derniers mails".into(),
+            Mail::Read(_) => "Thunderbird : lire un mail".into(),
         }
     }
 
@@ -80,8 +100,82 @@ impl Mail {
                 Ok(answer)
             }
             Mail::Status => Ok(status()),
+            Mail::List { folder, query, since, limit } => {
+                if configured().is_none() {
+                    return Err("Aucune boîte mail n'est branchée dans Thunderbird.".into());
+                }
+                let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
+                let mut found: Vec<Message> = messages(&folder)
+                    .into_iter()
+                    .filter(|m| m.date >= since)
+                    .filter(|m| {
+                        let hay = format!("{} {} {}", m.from, m.subject, m.text).to_lowercase();
+                        words.iter().all(|w| hay.contains(w.as_str()))
+                    })
+                    .collect();
+                found.sort_by(|a, b| b.date.cmp(&a.date));
+                let total = found.len();
+                let list: Vec<Value> = found
+                    .into_iter()
+                    .take(limit)
+                    .map(|m| json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "preview": m.text.chars().take(300).collect::<String>() }))
+                    .collect();
+                Ok(json!({ "mails": list, "total": total, "folders": folders() }))
+            }
+            Mail::Read(id) => {
+                let found = ["", "all"].iter().find_map(|f| messages(f).into_iter().find(|m| m.id == id));
+                let m = found.ok_or("Mail introuvable : relance la liste, il a peut-être été déplacé.")?;
+                Ok(json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "text": m.text }))
+            }
         }
     }
+}
+
+/// The folders Thunderbird keeps on disk: files without an extension, next to their index.
+fn folders() -> Vec<String> {
+    let mut names = Vec::new();
+    for server in std::fs::read_dir(profile().join("ImapMail")).into_iter().flatten().flatten() {
+        for file in std::fs::read_dir(server.path()).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if file.path().is_file() && !name.contains('.') && name != "msgFilterRules" && file.path().with_extension("msf").exists() {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Every message of a folder (the inbox by default, "all" for every folder), deleted ones left out.
+fn messages(folder: &str) -> Vec<Message> {
+    let wanted = |name: &str| match folder {
+        "" => name == "INBOX",
+        "all" => true,
+        f => name.eq_ignore_ascii_case(f),
+    };
+    let mut out = Vec::new();
+    for server in std::fs::read_dir(profile().join("ImapMail")).into_iter().flatten().flatten() {
+        for name in folders() {
+            let path = server.path().join(&name);
+            if !wanted(&name) || !path.is_file() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            for raw in split_mbox(&bytes) {
+                let (head, _) = split_head(&raw);
+                // Thunderbird marks a deleted message (flag 0x0008) until it compacts the folder.
+                let status = u32::from_str_radix(header(&head, "X-Mozilla-Status").trim(), 16).unwrap_or(0);
+                if status & 0x0008 != 0 {
+                    continue;
+                }
+                if let Some(message) = parse(&raw) {
+                    out.push(message);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The account, written straight into Thunderbird's settings: no wizard to click through.
@@ -177,6 +271,15 @@ fn stop() {
     }
 }
 
+pub fn is_configured() -> bool {
+    configured().is_some()
+}
+
+/// Opens Thunderbird on the mail profile, in front.
+pub fn open() -> Result<(), String> {
+    launch(true)
+}
+
 fn configured() -> Option<String> {
     let prefs = std::fs::read_to_string(profile().join("user.js")).ok()?;
     let line = prefs.lines().find(|l| l.contains("mail.identity.id1.useremail"))?;
@@ -236,9 +339,10 @@ pub fn watch(url: String, token: String) {
         let mut changed = false;
         for inbox in inboxes() {
             let len = inbox.metadata().map(|m| m.len()).unwrap_or(0);
+            // A new inbox is read from its start: the one-hour rule below keeps old mail out.
             let from = *sizes.entry(inbox.clone()).or_insert_with(|| {
                 changed = true;
-                len
+                0
             });
             // Thunderbird compacted the file: nothing new, start from its new end.
             if len < from {

@@ -8,7 +8,7 @@ RUN cargo build --release --locked
 # The desktop
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      xvfb x11-utils x11-xserver-utils openbox tint2 xdotool maim xterm xdg-utils dbus-x11 \
+      xvfb x11-utils x11-xserver-utils openbox tint2 xdotool wmctrl maim tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng imagemagick xterm xdg-utils dbus-x11 \
       chromium thunderbird fonts-dejavu fonts-liberation fonts-noto-color-emoji \
       ca-certificates tzdata curl git jq nano unzip zip file procps python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \

@@ -8,6 +8,7 @@ mod desktop;
 mod link;
 mod mail;
 mod policy;
+mod screen;
 mod web;
 
 use policy::Mode;
