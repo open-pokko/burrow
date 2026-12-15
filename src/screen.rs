@@ -162,7 +162,7 @@ pub fn windows() -> Vec<Value> {
 
 /// Reads the screen: a picture, enlarged twice (Tesseract reads small screen text much better), then
 /// words with their boxes, brought back to screen pixels.
-fn read() -> Result<Vec<Line>, String> {
+pub fn read() -> Result<Vec<Line>, String> {
     let dir = std::env::temp_dir();
     let (shot, big) = (dir.join("burrow-screen.png"), dir.join("burrow-screen-2x.png"));
     let ok = Command::new("maim").arg(&shot).status().is_ok_and(|s| s.success())

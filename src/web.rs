@@ -31,7 +31,7 @@ pub enum Web {
     /// The user signs in themselves, in an ordinary window nobody drives: some sites, Google first,
     /// refuse to sign you in otherwise. The session stays in the profile. With `email`, the address
     /// is typed for them; with `wait` false, we come back at once with a picture of the desktop.
-    SignIn { url: String, email: String, wait: bool },
+    SignIn { url: String, email: String, password: String, wait: bool },
     /// Waits for the user to close that window. `close`: they said they are done, close it ourselves.
     SignInWait { close: bool },
     /// A note in the page telling the user what to do.
@@ -111,7 +111,12 @@ impl Web {
                 if !email.is_empty() && !is_email(&email) {
                     return Err("Ce n'est pas une adresse e-mail.".into());
                 }
-                Web::SignIn { url, email, wait: args["wait"] != false }
+                // Given by the user for this sign-in only: typed once the page asks for it, never shown or kept.
+                let password = args["password"].as_str().unwrap_or("").to_string();
+                if password.len() > 200 || password.contains('\n') {
+                    return Err("Mot de passe illisible.".into());
+                }
+                Web::SignIn { url, email, password, wait: args["wait"] != false }
             }
             "web_signin_wait" => Web::SignInWait { close: args["close"] == true },
             "web_say" => Web::Say { step: text("step"), title: text("title"), text: text("text") },
@@ -289,7 +294,7 @@ fn open_window(url: Option<&str>, direct: bool) -> Result<(), String> {
 }
 
 /// Opens it on the sign-in page, types the address if we have it, and waits for the user to close it.
-fn sign_in(url: &str, email: &str, wait: bool) -> Result<Value, String> {
+fn sign_in(url: &str, email: &str, password: &str, wait: bool) -> Result<Value, String> {
     let fresh = !signing_in();
     open_window(Some(url), !email.is_empty())?;
     if fresh && !email.is_empty() {
@@ -300,6 +305,9 @@ fn sign_in(url: &str, email: &str, wait: bool) -> Result<Value, String> {
         if !typed {
             return Err("Je n'ai pas pu écrire l'adresse dans la fenêtre de connexion.".into());
         }
+        if !password.is_empty() {
+            type_password_when_asked(password);
+        }
     }
     if !wait {
         std::thread::sleep(Duration::from_secs(4));
@@ -308,6 +316,28 @@ fn sign_in(url: &str, email: &str, wait: bool) -> Result<Value, String> {
         return Ok(answer);
     }
     wait_for_user(330)
+}
+
+/// Types the password only once the screen plainly asks for it (read as text), so it never lands
+/// in another field: a captcha, a search box, the address bar.
+fn type_password_when_asked(password: &str) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end && signing_in() {
+        std::thread::sleep(Duration::from_secs(2));
+        let Ok(lines) = crate::screen::read() else { continue };
+        let screen = lines.iter().map(|l| l.text.to_lowercase()).collect::<Vec<_>>().join("\n");
+        if asks_password(&screen) {
+            let _ = std::process::Command::new("xdotool").args(["type", "--delay", "30", "--", password]).status();
+            let _ = std::process::Command::new("xdotool").args(["key", "Return"]).status();
+            return;
+        }
+    }
+}
+
+pub fn asks_password(screen: &str) -> bool {
+    let asks = ["enter your password", "saisissez votre mot de passe", "entrez votre mot de passe", "entrez le mot de passe", "password"].iter().any(|w| screen.contains(w));
+    let other = ["captcha", "characters you see", "caractères", "forgot email", "adresse e-mail oubliée", "email or phone", "adresse e-mail ou numéro"].iter().any(|w| screen.contains(w));
+    asks && !other
 }
 
 fn wait_for_user(seconds: u64) -> Result<Value, String> {
@@ -341,8 +371,8 @@ pub fn execute(web: Web, instance: &str) -> Result<Value, String> {
         close();
         return Ok(json!({ "output": "Navigateur fermé." }));
     }
-    if let Web::SignIn { url, email, wait } = &web {
-        return sign_in(url, email, *wait);
+    if let Web::SignIn { url, email, password, wait } = &web {
+        return sign_in(url, email, password, *wait);
     }
     if let Web::SignInWait { close } = web {
         if close {
@@ -780,6 +810,9 @@ mod tests {
     fn only_an_email_address_is_typed_in_the_sign_in_window() {
         let ok = Web::parse("web_signin", &json!({ "url": "https://accounts.google.com/", "email": "jo.doe+x@school.eu", "wait": false }));
         assert!(matches!(ok, Ok(Web::SignIn { email, wait: false, .. }) if email == "jo.doe+x@school.eu"));
+        assert!(asks_password("welcome\njo@school.eu\nenter your password\nshow password"));
+        assert!(!asks_password("sign in\nemail or phone\nforgot email?"));
+        assert!(!asks_password("type the characters you see\npassword"));
         assert!(matches!(Web::parse("web_signin", &json!({ "url": "https://a.b/" })), Ok(Web::SignIn { wait: true, .. })));
         for bad in ["jo; rm -rf ~", "pas une adresse", "a@b"] {
             assert!(Web::parse("web_signin", &json!({ "url": "https://a.b/", "email": bad })).is_err(), "{bad}");
