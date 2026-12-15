@@ -6,6 +6,7 @@
 mod actions;
 mod desktop;
 mod link;
+mod mail;
 mod policy;
 mod web;
 

@@ -87,6 +87,9 @@ fn handle(mode: Mode, job: &Value, instance: &str) -> Value {
 }
 
 pub fn listen(config: Config, mode: Mode) {
+    // New mail, sent to Open-Pokko as it arrives (once Thunderbird is set up).
+    let (url, token) = (config.url.clone(), config.token.clone());
+    std::thread::spawn(move || crate::mail::watch(url, token));
     let mut greeted = false;
     let mut last_error = String::new();
     loop {

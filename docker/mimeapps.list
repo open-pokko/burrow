@@ -1,0 +1,4 @@
+[Default Applications]
+x-scheme-handler/http=burrow-browser.desktop
+x-scheme-handler/https=burrow-browser.desktop
+text/html=burrow-browser.desktop

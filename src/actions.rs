@@ -2,6 +2,7 @@
 
 use crate::desktop::{self, Input};
 use crate::policy::{resolve, Action};
+use crate::mail::Mail;
 use crate::web::Web;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -23,6 +24,7 @@ pub enum Job {
     Open(String),
     Input(Input),
     Web(Web),
+    Mail(Mail),
 }
 
 impl Job {
@@ -50,6 +52,7 @@ impl Job {
             }
             "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
             web if web.starts_with("web_") => Job::Web(Web::parse(web, args)?),
+            mail if mail.starts_with("mail_") => Job::Mail(Mail::parse(mail, args)?),
             other => return Err(format!("Action inconnue : {other}.")),
         })
     }
@@ -67,6 +70,9 @@ impl Job {
             Job::Web(Web::Read { .. } | Web::Show | Web::Close | Web::SignIn { .. } | Web::SignInWait { .. } | Web::Say { .. } | Web::RecordStop) => Action::Look,
             Job::Web(Web::Open(_) | Web::Back | Web::RecordStart(_)) => Action::Open,
             Job::Web(web) => Action::Page(web.sensitive()),
+            // Opens Thunderbird with the user's address: like opening a page.
+            Job::Mail(Mail::Setup { .. }) => Action::Open,
+            Job::Mail(Mail::Status) => Action::Look,
         }
     }
 
@@ -81,12 +87,14 @@ impl Job {
             Job::Open(t) => format!("open {t}"),
             Job::Input(input) => input.summary(),
             Job::Web(web) => web.summary(),
+            Job::Mail(mail) => mail.summary(),
         }
     }
 
     pub fn execute(self, home: &Path, instance: &str) -> Result<Value, String> {
         match self {
             Job::Web(web) => crate::web::execute(web, instance),
+            Job::Mail(mail) => mail.execute(),
             Job::Screen => desktop::screenshot(),
             Job::List(path) => list(&path),
             Job::Read(path) => read(&path),

@@ -62,6 +62,7 @@ In Open-Pokko:
 | ⌨️ **Run commands** | A real shell, with Python, git, curl and friends |
 | 📁 **Keep files** | Its home folder survives restarts and updates |
 | 🌐 **Browse** | A real Chromium, with its cookies and sessions. The Pok reads pages as text with numbered buttons (any model with tools will do), and can connect Gmail, Google Calendar and other services for you, and sign in to your mail (Outlook, school or company SSO): it types your address, you approve on your phone, and you only type a password on the live desktop if one is asked for |
+| 📬 **Watch your mail** | Thunderbird, set up by the Pok with your address: you sign in once (number on your phone), then every new mail wakes the Pok up, which sends you login codes, magic links and what matters |
 | 👀 **See the screen** | Screenshots go to the model after every action |
 | 🖱️ **Click and type** | Mouse, keyboard and scrolling |
 

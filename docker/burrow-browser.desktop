@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium (Pokko)
+Comment=Links opened by other programs (Thunderbird's sign-in), in the browser that keeps the burrow's sessions
+Exec=chromium --user-data-dir=/home/pok/.config/pokko-burrow/browser --new-window %u
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
+NoDisplay=true
