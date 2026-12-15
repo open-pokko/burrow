@@ -145,6 +145,8 @@ cargo test
 docker build -t pokko-burrow .
 ```
 
+Adding an action for the Poks (a new job `kind`, a program on the desktop)? Follow the tool guide of Open-Pokko first: [`web/lib/server/OUTILS.md`](https://github.com/open-pokko/open-pokko/blob/main/web/lib/server/OUTILS.md) (in French). It explains how to make tools any model uses correctly, and how to test them end to end with a real burrow.
+
 ## Contributing
 
 Issues and pull requests are welcome: start with the [guide](https://github.com/open-pokko/.github/blob/main/CONTRIBUTING.md). Found a security problem? [Report it privately](https://github.com/open-pokko/.github/blob/main/SECURITY.md).
