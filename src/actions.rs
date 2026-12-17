@@ -58,7 +58,7 @@ impl Job {
                     Job::Open(path.to_string_lossy().into())
                 }
             }
-            "click" | "type" | "key" | "scroll" => Job::Input(Input::parse(kind, args)?),
+            "click" | "type" | "key" | "scroll" | "drag" => Job::Input(Input::parse(kind, args)?),
             web if web.starts_with("web_") => Job::Web(Web::parse(web, args)?),
             mail if mail.starts_with("mail_") => Job::Mail(Mail::parse(mail, args)?),
             "file_get" => Job::FileGet(resolve(&need("path")?, home)),

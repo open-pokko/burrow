@@ -37,6 +37,8 @@ pub enum Input {
     Type(String),
     Key(String),
     Scroll { x: i64, y: i64, up: bool, steps: i64 },
+    /// Press at one point, release at another: select text, move a window.
+    Drag { x: i64, y: i64, x2: i64, y2: i64 },
 }
 
 impl Input {
@@ -73,6 +75,13 @@ impl Input {
                 }
                 Input::Key(keys.into())
             }
+            "drag" => {
+                let (x, y) = point()?;
+                match (number("x2"), number("y2")) {
+                    (Some(x2), Some(y2)) if (0..WIDTH).contains(&x2) && (0..HEIGHT).contains(&y2) => Input::Drag { x, y, x2, y2 },
+                    _ => return Err(format!("Il faut x2 et y2 dans l'écran ({WIDTH}×{HEIGHT}).")),
+                }
+            }
             "scroll" => {
                 let (x, y) = point().unwrap_or((WIDTH / 2, HEIGHT / 2));
                 Input::Scroll { x, y, up: args["direction"] == "up", steps: number("amount").unwrap_or(5).clamp(1, 30) }
@@ -87,6 +96,7 @@ impl Input {
             Input::Type(text) => format!("type {} characters", text.chars().count()),
             Input::Key(keys) => format!("key {keys}"),
             Input::Scroll { up, .. } => format!("scroll {}", if *up { "up" } else { "down" }),
+            Input::Drag { x, y, x2, y2 } => format!("drag {x},{y} to {x2},{y2}"),
         }
     }
 
@@ -111,6 +121,10 @@ impl Input {
                 let (x, y, steps) = (x.to_string(), y.to_string(), steps.to_string());
                 xdotool(&["mousemove", &x, &y, "click", "--repeat", &steps, "--delay", "30", if *up { "4" } else { "5" }])
             }
+            Input::Drag { x, y, x2, y2 } => {
+                let (x, y, x2, y2) = (x.to_string(), y.to_string(), x2.to_string(), y2.to_string());
+                xdotool(&["mousemove", &x, &y, "mousedown", "1", "sleep", "0.08", "mousemove", &x2, &y2, "sleep", "0.08", "mouseup", "1"])
+            }
         }
     }
 }
@@ -123,6 +137,8 @@ mod tests {
     fn clicks_stay_on_screen() {
         assert!(Input::parse("click", &json!({ "x": 10, "y": 20 })).is_ok());
         assert!(Input::parse("click", &json!({ "x": -1, "y": 20 })).is_err());
+        assert!(Input::parse("drag", &json!({ "x": 10, "y": 20, "x2": 300, "y2": 200 })).is_ok());
+        assert!(Input::parse("drag", &json!({ "x": 10, "y": 20, "x2": 9000, "y2": 200 })).is_err());
         assert!(Input::parse("click", &json!({ "x": 5000, "y": 20 })).is_err());
         assert!(Input::parse("click", &json!({})).is_err());
     }

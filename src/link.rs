@@ -4,7 +4,9 @@ use crate::actions::Job;
 use crate::policy::{judge, Mode, Verdict};
 use crate::{desktop, home, web, Config};
 use serde_json::{json, Value};
-use std::time::Duration;
+use base64::Engine;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 fn agent(timeout: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -86,6 +88,42 @@ fn handle(mode: Mode, job: &Value, instance: &str) -> Value {
     result
 }
 
+/// The live desktop: while someone watches it on the web, send a picture whenever the screen changes
+/// (and one every few seconds anyway, so the page knows we are alive). Stops when nobody watches.
+static STREAMING: AtomicBool = AtomicBool::new(false);
+
+fn stream(config: Config) {
+    if STREAMING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut last = Vec::new();
+        let mut sent = Instant::now() - Duration::from_secs(60);
+        let started = Instant::now();
+        loop {
+            let tick = Instant::now();
+            let Ok(out) = std::process::Command::new("maim").args(["--format=jpg", "--quality=6"]).output() else { break };
+            if out.status.success() && (out.stdout != last || sent.elapsed() > Duration::from_secs(3)) {
+                let image = base64::engine::general_purpose::STANDARD.encode(&out.stdout);
+                match post(&config.url, "/api/nest/frame", Some(&config.token), json!({ "image": image }), 10) {
+                    Ok(answer) if answer["watching"] == true => {}
+                    // Nobody left, or an old server: stop (the next poll restarts us if needed).
+                    _ => break,
+                }
+                last = out.stdout;
+                sent = Instant::now();
+            }
+            // Safety net: a stream never runs more than an hour without a fresh request.
+            if started.elapsed() > Duration::from_secs(3600) {
+                break;
+            }
+            // About ten pictures a second at most.
+            std::thread::sleep(Duration::from_millis(100).saturating_sub(tick.elapsed()));
+        }
+        STREAMING.store(false, Ordering::SeqCst);
+    });
+}
+
 pub fn listen(config: Config, mode: Mode) {
     // New mail, sent to Open-Pokko as it arrives (once Thunderbird is set up).
     let (url, token) = (config.url.clone(), config.token.clone());
@@ -101,6 +139,9 @@ pub fn listen(config: Config, mode: Mode) {
                 }
                 greeted = true;
                 last_error.clear();
+                if answer["stream"] == true {
+                    stream(config.clone());
+                }
                 let job = answer["job"].clone();
                 if job.is_object() {
                     let config = config.clone();
