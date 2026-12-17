@@ -18,6 +18,8 @@ pub enum Mail {
     List { folder: String, query: String, since: i64, limit: usize },
     /// One message in full, by its Message-ID.
     Read(String),
+    /// One attached file of a message, by its number in the message's list.
+    Attachment { id: String, index: usize },
 }
 
 fn profile() -> PathBuf {
@@ -74,6 +76,13 @@ impl Mail {
                 }
                 Ok(Mail::Read(id))
             }
+            "mail_attachment" => {
+                let id = text("id");
+                if id.is_empty() {
+                    return Err("Il manque l'identifiant du mail (id, donné par la liste).".into());
+                }
+                Ok(Mail::Attachment { id, index: args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize })
+            }
             other => Err(format!("Action inconnue : {other}.")),
         }
     }
@@ -85,6 +94,7 @@ impl Mail {
             Mail::List { query, .. } if !query.is_empty() => format!("Thunderbird : chercher « {query} »"),
             Mail::List { .. } => "Thunderbird : derniers mails".into(),
             Mail::Read(_) => "Thunderbird : lire un mail".into(),
+            Mail::Attachment { .. } => "Thunderbird : pièce jointe".into(),
         }
     }
 
@@ -118,16 +128,30 @@ impl Mail {
                 let list: Vec<Value> = found
                     .into_iter()
                     .take(limit)
-                    .map(|Listed { message: m, unread, bulk, attachments }| {
+                    .map(|Listed { message: m, unread, bulk, attachments, .. }| {
                         json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "preview": m.text.chars().take(300).collect::<String>(), "unread": unread, "bulk": bulk, "attachments": attachments })
                     })
                     .collect();
                 Ok(json!({ "mails": list, "total": total, "folders": folders() }))
             }
             Mail::Read(id) => {
-                let found = ["", "all"].iter().find_map(|f| messages(f).into_iter().map(|l| l.message).find(|m| m.id == id));
-                let m = found.ok_or("Mail introuvable : relance la liste, il a peut-être été déplacé.")?;
-                Ok(json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "text": m.text }))
+                let Listed { message: m, raw, .. } = find_message(&id)?;
+                let files: Vec<Value> = attachments(&raw)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, f)| json!({ "index": index, "name": f.name, "type": f.kind, "size": f.data.len() }))
+                    .collect();
+                Ok(json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "text": m.text, "attachments": files }))
+            }
+            Mail::Attachment { id, index } => {
+                let Listed { raw, .. } = find_message(&id)?;
+                let files = attachments(&raw);
+                let count = files.len();
+                let f = files.into_iter().nth(index).ok_or_else(|| format!("Ce mail a {count} pièce(s) jointe(s) : index de 0 à {}.", count.saturating_sub(1)))?;
+                if f.data.len() > 25_000_000 {
+                    return Err("Pièce jointe trop grosse (plus de 25 Mo).".into());
+                }
+                Ok(json!({ "name": f.name, "type": f.kind, "size": f.data.len(), "base64": base64::engine::general_purpose::STANDARD.encode(&f.data) }))
             }
         }
     }
@@ -156,17 +180,120 @@ struct Listed {
     /// A newsletter or an advert: sent to a list, with a way to unsubscribe.
     bulk: bool,
     attachments: usize,
+    raw: Vec<u8>,
 }
 
-fn listed(raw: &[u8], status: u32) -> Option<Listed> {
-    let (head, _) = split_head(raw);
-    let message = parse(raw)?;
+fn find_message(id: &str) -> Result<Listed, String> {
+    ["", "all"]
+        .iter()
+        .find_map(|f| messages(f).into_iter().find(|l| l.message.id == id))
+        .ok_or_else(|| "Mail introuvable : relance la liste, il a peut-être été déplacé.".to_string())
+}
+
+/// A file attached to a message.
+pub struct Attached {
+    pub name: String,
+    pub kind: String,
+    pub data: Vec<u8>,
+}
+
+/// The attached files of a message, in order: the parts with a file name, or marked as attachments.
+pub fn attachments(raw: &[u8]) -> Vec<Attached> {
+    let (head, body) = split_head(raw);
+    let mut out = Vec::new();
+    walk(&head, body, &mut out, 0);
+    out
+}
+
+fn walk(head: &str, body: &[u8], out: &mut Vec<Attached>, depth: usize) {
+    let kind = header(head, "Content-Type");
+    let lower = kind.to_ascii_lowercase();
+    if lower.starts_with("multipart/") && depth < 8 {
+        let boundary = param(&kind, "boundary");
+        if boundary.is_empty() {
+            return;
+        }
+        let marker = format!("--{boundary}");
+        let mut starts = Vec::new();
+        let mut cursor = 0;
+        while let Some(at) = find(&body[cursor..], marker.as_bytes()) {
+            let start = cursor + at + marker.len();
+            starts.push(start);
+            cursor = start;
+        }
+        for window in starts.windows(2) {
+            let part = &body[window[0]..window[1] - marker.len()];
+            let part = part.strip_prefix(b"\r\n").or_else(|| part.strip_prefix(b"\n")).unwrap_or(part);
+            let (h, b) = split_head(part);
+            walk(&h, b, out, depth + 1);
+        }
+        return;
+    }
+    let disposition = header(head, "Content-Disposition");
+    let name = file_name(&disposition, "filename").or_else(|| file_name(&kind, "name"));
+    let attached = disposition.to_ascii_lowercase().starts_with("attachment");
+    if !attached && name.is_none() {
+        return;
+    }
+    let encoding = header(head, "Content-Transfer-Encoding").to_ascii_lowercase();
+    let data = match encoding.trim() {
+        "base64" => base64(body),
+        "quoted-printable" => quoted_printable(body, false),
+        _ => body.to_vec(),
+    };
+    let data = data.strip_suffix(b"\r\n").or_else(|| data.strip_suffix(b"\n")).map(<[u8]>::to_vec).unwrap_or(data);
+    let mime = lower.split(';').next().unwrap_or("").trim().to_string();
+    let name = name.unwrap_or_else(|| format!("piece-jointe-{}", out.len() + 1));
+    out.push(Attached { name: name.replace(['/', '\\'], "_"), kind: if mime.is_empty() { "application/octet-stream".into() } else { mime }, data });
+}
+
+/// `filename="a.pdf"`, `filename*=utf-8''r%C3%A9sum%C3%A9.pdf` or an encoded word.
+fn file_name(value: &str, key: &str) -> Option<String> {
+    let plain = param(value, key);
+    if !plain.is_empty() {
+        return Some(decode_words(&plain));
+    }
+    // RFC 2231, possibly cut in pieces: name*0*=, name*1*=…
+    let mut pieces: Vec<(usize, String)> = value
+        .split(';')
+        .filter_map(|p| p.trim().split_once('='))
+        .filter_map(|(k, v)| {
+            let k = k.trim().to_ascii_lowercase();
+            let rest = k.strip_prefix(key)?.strip_prefix('*')?;
+            let n = rest.trim_end_matches('*').parse::<usize>().unwrap_or(0);
+            Some((n, v.trim().trim_matches('"').to_string()))
+        })
+        .collect();
+    if pieces.is_empty() {
+        return None;
+    }
+    pieces.sort_by_key(|(n, _)| *n);
+    let joined: String = pieces.into_iter().map(|(_, v)| v).collect();
+    let encoded = joined.splitn(3, '\'').nth(2).unwrap_or(&joined);
+    let mut bytes = Vec::new();
+    let mut chars = encoded.bytes();
+    while let Some(c) = chars.next() {
+        if c == b'%' {
+            let hex: Vec<u8> = chars.by_ref().take(2).collect();
+            if let Ok(b) = u8::from_str_radix(&String::from_utf8_lossy(&hex), 16) {
+                bytes.push(b);
+            }
+        } else {
+            bytes.push(c);
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn listed(raw: Vec<u8>, status: u32) -> Option<Listed> {
+    let (head, _) = split_head(&raw);
+    let message = parse(&raw)?;
     let precedence = header(&head, "Precedence").to_ascii_lowercase();
     let bulk = !header(&head, "List-Unsubscribe").is_empty() || !header(&head, "List-Id").is_empty() || matches!(precedence.trim(), "bulk" | "list" | "junk");
-    let lower = String::from_utf8_lossy(raw).to_ascii_lowercase();
+    let lower = String::from_utf8_lossy(&raw).to_ascii_lowercase();
     let attachments = lower.matches("content-disposition: attachment").count();
     // Thunderbird writes flag 0x0001 once a message has been read.
-    Some(Listed { message, unread: status & 0x0001 == 0, bulk, attachments })
+    Some(Listed { message, unread: status & 0x0001 == 0, bulk, attachments, raw })
 }
 
 /// Every message of a folder (the inbox by default, "all" for every folder), deleted ones left out.
@@ -191,7 +318,7 @@ fn messages(folder: &str) -> Vec<Listed> {
                 if status & 0x0008 != 0 {
                     continue;
                 }
-                if let Some(item) = listed(&raw, status) {
+                if let Some(item) = listed(raw, status) {
                     out.push(item);
                 }
             }
@@ -689,13 +816,25 @@ mod tests {
     }
 
     #[test]
+    fn the_attached_files_of_a_message_come_out_whole() {
+        let raw = b"From: Edmond <e@x.fr>\r\nSubject: Avenant\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nCi-joint\r\n--b\r\nContent-Type: application/pdf; name=\"avenant.pdf\"\r\nContent-Disposition: attachment; filename*=utf-8''avenant%20sign%C3%A9.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n--b--\r\n";
+        let files = attachments(raw);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].name, "avenant signé.pdf");
+        assert_eq!(files[0].kind, "application/pdf");
+        assert_eq!(files[0].data, b"%PDF-1.4");
+        assert_eq!(files[1].name, "logo.png");
+        assert!(attachments(b"From: a\r\nSubject: b\r\nContent-Type: text/plain\r\n\r\nHello\r\n").is_empty());
+    }
+
+    #[test]
     fn a_listed_message_says_if_it_is_read_bulk_or_has_files() {
         let raw = b"From: Shop <news@shop.fr>\r\nSubject: Promo\r\nList-Unsubscribe: <mailto:u@shop.fr>\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSoldes\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nxx\r\n--b--\r\n";
-        let item = listed(raw, 0x0001).unwrap();
+        let item = listed(raw.to_vec(), 0x0001).unwrap();
         assert!(!item.unread && item.bulk);
         assert_eq!(item.attachments, 1);
         assert_eq!(item.message.text, "Soldes");
-        assert!(listed(b"From: Jo <jo@x.fr>\r\nSubject: Salut\r\n\r\nCoucou\r\n", 0).unwrap().unread);
+        assert!(listed(b"From: Jo <jo@x.fr>\r\nSubject: Salut\r\n\r\nCoucou\r\n".to_vec(), 0).unwrap().unread);
     }
 
     #[test]

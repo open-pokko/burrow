@@ -98,7 +98,7 @@ impl Job {
                 "open" => Action::Open,
                 _ => Action::Input,
             },
-            Job::Mail(Mail::List { .. } | Mail::Read(_)) => Action::Read(std::path::Path::new("~/.thunderbird")),
+            Job::Mail(Mail::List { .. } | Mail::Read(_) | Mail::Attachment { .. }) => Action::Read(std::path::Path::new("~/.thunderbird")),
         }
     }
 
