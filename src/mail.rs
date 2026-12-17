@@ -105,25 +105,27 @@ impl Mail {
                     return Err("Aucune boîte mail n'est branchée dans Thunderbird.".into());
                 }
                 let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
-                let mut found: Vec<Message> = messages(&folder)
+                let mut found: Vec<Listed> = messages(&folder)
                     .into_iter()
-                    .filter(|m| m.date >= since)
-                    .filter(|m| {
+                    .filter(|l| l.message.date >= since)
+                    .filter(|Listed { message: m, .. }| {
                         let hay = format!("{} {} {}", m.from, m.subject, m.text).to_lowercase();
                         words.iter().all(|w| hay.contains(w.as_str()))
                     })
                     .collect();
-                found.sort_by(|a, b| b.date.cmp(&a.date));
+                found.sort_by(|a, b| b.message.date.cmp(&a.message.date));
                 let total = found.len();
                 let list: Vec<Value> = found
                     .into_iter()
                     .take(limit)
-                    .map(|m| json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "preview": m.text.chars().take(300).collect::<String>() }))
+                    .map(|Listed { message: m, unread, bulk, attachments }| {
+                        json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "preview": m.text.chars().take(300).collect::<String>(), "unread": unread, "bulk": bulk, "attachments": attachments })
+                    })
                     .collect();
                 Ok(json!({ "mails": list, "total": total, "folders": folders() }))
             }
             Mail::Read(id) => {
-                let found = ["", "all"].iter().find_map(|f| messages(f).into_iter().find(|m| m.id == id));
+                let found = ["", "all"].iter().find_map(|f| messages(f).into_iter().map(|l| l.message).find(|m| m.id == id));
                 let m = found.ok_or("Mail introuvable : relance la liste, il a peut-être été déplacé.")?;
                 Ok(json!({ "id": m.id, "from": m.from, "subject": m.subject, "date": m.date, "text": m.text }))
             }
@@ -147,8 +149,28 @@ fn folders() -> Vec<String> {
     names
 }
 
+/// A message of a folder, with what its headers tell beyond the text.
+struct Listed {
+    message: Message,
+    unread: bool,
+    /// A newsletter or an advert: sent to a list, with a way to unsubscribe.
+    bulk: bool,
+    attachments: usize,
+}
+
+fn listed(raw: &[u8], status: u32) -> Option<Listed> {
+    let (head, _) = split_head(raw);
+    let message = parse(raw)?;
+    let precedence = header(&head, "Precedence").to_ascii_lowercase();
+    let bulk = !header(&head, "List-Unsubscribe").is_empty() || !header(&head, "List-Id").is_empty() || matches!(precedence.trim(), "bulk" | "list" | "junk");
+    let lower = String::from_utf8_lossy(raw).to_ascii_lowercase();
+    let attachments = lower.matches("content-disposition: attachment").count();
+    // Thunderbird writes flag 0x0001 once a message has been read.
+    Some(Listed { message, unread: status & 0x0001 == 0, bulk, attachments })
+}
+
 /// Every message of a folder (the inbox by default, "all" for every folder), deleted ones left out.
-fn messages(folder: &str) -> Vec<Message> {
+fn messages(folder: &str) -> Vec<Listed> {
     let wanted = |name: &str| match folder {
         "" => name == "INBOX",
         "all" => true,
@@ -169,8 +191,8 @@ fn messages(folder: &str) -> Vec<Message> {
                 if status & 0x0008 != 0 {
                     continue;
                 }
-                if let Some(message) = parse(&raw) {
-                    out.push(message);
+                if let Some(item) = listed(&raw, status) {
+                    out.push(item);
                 }
             }
         }
@@ -664,6 +686,16 @@ mod tests {
         assert_eq!(messages[1].text, "Ça va ?");
         assert_eq!(messages[1].date - messages[0].date, 60);
         assert_eq!(parse_date("Thu, 1 Jan 1970 01:00:00 +0100"), 0);
+    }
+
+    #[test]
+    fn a_listed_message_says_if_it_is_read_bulk_or_has_files() {
+        let raw = b"From: Shop <news@shop.fr>\r\nSubject: Promo\r\nList-Unsubscribe: <mailto:u@shop.fr>\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSoldes\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nxx\r\n--b--\r\n";
+        let item = listed(raw, 0x0001).unwrap();
+        assert!(!item.unread && item.bulk);
+        assert_eq!(item.attachments, 1);
+        assert_eq!(item.message.text, "Soldes");
+        assert!(listed(b"From: Jo <jo@x.fr>\r\nSubject: Salut\r\n\r\nCoucou\r\n", 0).unwrap().unread);
     }
 
     #[test]
