@@ -183,10 +183,16 @@ struct Listed {
     raw: Vec<u8>,
 }
 
+/// `<abc@x>`, `abc@x` or ` ABC@x `: the same message.
+fn same_id(a: &str, b: &str) -> bool {
+    let clean = |s: &str| s.trim().trim_start_matches('<').trim_end_matches('>').trim().to_ascii_lowercase();
+    clean(a) == clean(b)
+}
+
 fn find_message(id: &str) -> Result<Listed, String> {
     ["", "all"]
         .iter()
-        .find_map(|f| messages(f).into_iter().find(|l| l.message.id == id))
+        .find_map(|f| messages(f).into_iter().find(|l| same_id(&l.message.id, id)))
         .ok_or_else(|| "Mail introuvable : relance la liste, il a peut-être été déplacé.".to_string())
 }
 
@@ -829,6 +835,12 @@ mod tests {
         assert_eq!(files[0].data, b"%PDF-1.4");
         assert_eq!(files[1].name, "logo.png");
         assert!(attachments(b"From: a\r\nSubject: b\r\nContent-Type: text/plain\r\n\r\nHello\r\n").is_empty());
+    }
+
+    #[test]
+    fn a_message_id_is_found_with_or_without_its_brackets() {
+        assert!(same_id("<CAF12@mail.gmail.com>", "caf12@mail.gmail.com "));
+        assert!(!same_id("<CAF12@mail.gmail.com>", "CAF13@mail.gmail.com"));
     }
 
     #[test]
