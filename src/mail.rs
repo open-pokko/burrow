@@ -235,6 +235,10 @@ fn walk(head: &str, body: &[u8], out: &mut Vec<Attached>, depth: usize) {
     if !attached && name.is_none() {
         return;
     }
+    // A picture shown inside the text (a logo, a signature): not a file someone sent.
+    if !attached && lower.starts_with("image/") && !header(head, "Content-ID").is_empty() {
+        return;
+    }
     let encoding = header(head, "Content-Transfer-Encoding").to_ascii_lowercase();
     let data = match encoding.trim() {
         "base64" => base64(body),
@@ -817,7 +821,7 @@ mod tests {
 
     #[test]
     fn the_attached_files_of_a_message_come_out_whole() {
-        let raw = b"From: Edmond <e@x.fr>\r\nSubject: Avenant\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nCi-joint\r\n--b\r\nContent-Type: application/pdf; name=\"avenant.pdf\"\r\nContent-Disposition: attachment; filename*=utf-8''avenant%20sign%C3%A9.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n--b--\r\n";
+        let raw = b"From: Edmond <e@x.fr>\r\nSubject: Avenant\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nCi-joint\r\n--b\r\nContent-Type: application/pdf; name=\"avenant.pdf\"\r\nContent-Disposition: attachment; filename*=utf-8''avenant%20sign%C3%A9.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n--b\r\nContent-Type: image/png; name=\"sig.png\"\r\nContent-ID: <sig>\r\n\r\nPNG\r\n--b--\r\n";
         let files = attachments(raw);
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].name, "avenant signé.pdf");
