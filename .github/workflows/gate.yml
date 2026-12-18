@@ -1,0 +1,15 @@
+# Closes the pull requests of people we don't know yet, unless an issue was assigned to them.
+# The rules live in https://github.com/open-pokko/.github/blob/main/.github/workflows/gate.yml
+name: Gate
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: read
+  pull-requests: write
+
+jobs:
+  gate:
+    uses: open-pokko/.github/.github/workflows/gate.yml@main
