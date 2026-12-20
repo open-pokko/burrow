@@ -42,7 +42,10 @@ const PLAN: &str = "Le terrier est en mode Plan : tu peux regarder, pas modifier
 /// Folders and files that hold keys and passwords.
 const SECRETS: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".kube", ".password-store", "keyrings", ".mozilla", "google-chrome", "chromium",
-    ".netrc", ".npmrc", ".git-credentials", "pokko-burrow", "id_rsa", "id_ed25519", "shadow",
+    ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", "pokko-burrow", "id_rsa", "id_ed25519", "id_ecdsa", "shadow",
+    ".docker", "gh", "credentials.json", "credentials.toml", ".bash_history", ".zsh_history",
+    // `/proc/*/environ`: the variables of running programs often hold tokens.
+    "environ",
 ];
 
 /// Files that run by themselves later: writing there is never harmless.
@@ -67,19 +70,32 @@ fn harmless(command: &str) -> bool {
         "ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg", "which", "whoami", "date", "uptime", "df", "du", "free", "uname",
         "ps", "echo", "stat", "file", "tree", "id", "hostname", "lsblk", "nproc",
     ];
-    // No way to chain, redirect or substitute another command.
-    if command.chars().any(|c| ";|&<>`$\n\\(){}".contains(c)) {
+    // No way to chain, redirect or substitute another command, nor to write a name in disguise (`.s*h`, `.s"s"h`).
+    if command.chars().any(|c| ";|&<>`$\n\r\\(){}*?[]\"'".contains(c)) {
         return false;
     }
     let mut words = command.split_whitespace();
     let Some(first) = words.next() else { return false };
     let rest: Vec<&str> = words.collect();
     // Arguments must not point at secrets.
-    if rest.iter().any(|w| touches(Path::new(w.trim_matches(['"', '\''])), SECRETS) || w.starts_with("--pre")) {
+    if rest.iter().any(|w| touches(Path::new(w), SECRETS)) {
+        return false;
+    }
+    let options: Vec<&str> = rest.iter().copied().filter(|w| w.starts_with('-')).collect();
+    // An option can carry a file name: `--file=.ssh/x`, `-f.netrc`.
+    if options.iter().any(|o| !o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || SECRETS.iter().any(|n| o.contains(n))) {
         return false;
     }
     match first {
         "git" => matches!(rest.first(), Some(&("status" | "log" | "diff" | "show" | "branch"))) && rest.len() == 1,
+        // Only options known to stay on the given files: no `-r`, which would search the keys too, no `--pre`, which runs a program.
+        "grep" | "rg" => options.iter().all(|o| !o.starts_with("--") && o[1..].chars().all(|c| c.is_ascii_digit() || "invclwxEFHhoABCmesqNS".contains(c))),
+        // `-o` writes a file.
+        "tree" => options.iter().all(|o| !o.contains('o')),
+        // `-C` writes a file.
+        "file" => options.iter().all(|o| !o.contains('C') && !o.starts_with("--c")),
+        // `ps e` shows the variables of every program.
+        "ps" => rest.iter().all(|w| !w.contains('E') && (w.starts_with('-') || !w.contains('e'))),
         _ => SAFE.contains(&first),
     }
 }
@@ -176,12 +192,15 @@ mod tests {
 
     #[test]
     fn auto_only_runs_harmless_commands_alone() {
-        for ok in ["ls -la", "cat notes.txt", "git status", "df -h"] {
+        for ok in ["ls -la", "cat notes.txt", "git status", "df -h", "grep -in todo notes.txt", "rg todo src", "ps aux", "ps -ef", "tree -L 2", "head -n 20 a.txt", "ls --all"] {
             assert_eq!(judged(Mode::Auto, Action::Run(ok)), Verdict::Allow, "{ok}");
         }
         for risky in [
             "rm -rf /", "ls; rm a", "cat a | sh", "echo x > ~/.bashrc", "cat ~/.ssh/id_rsa", "cat .env", "$(rm a)", "sudo ls",
             "git push", "git branch -D main", "find . -delete", "curl http://x",
+            "cat .s*h/id_rsa", "cat .ss?/config", "cat .[s]sh/config", "cat .s\"s\"h/id_rsa", "cat .s's'h/id_rsa", "grep -r KEY .", "grep -inR KEY .",
+            "grep --recursive KEY .", "grep --file=.ssh/id_rsa x", "grep -f.netrc x", "rg --hidden KEY", "rg -uu KEY", "rg --pre sh x", "date --file=.netrc",
+            "wc --files0-from=.ssh/id_rsa", "tree -o .bashrc", "tree -ao x", "file -C -m x", "ps auxe", "cat /proc/self/environ", "cat /proc/1/environ", "cat .docker/config.json",
         ] {
             assert_eq!(judged(Mode::Auto, Action::Run(risky)), Verdict::Ask, "{risky}");
         }
