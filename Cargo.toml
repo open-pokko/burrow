@@ -3,7 +3,7 @@ name = "pokko-burrow"
 version = "0.1.0"
 description = "Pokko Burrow: a computer of their own for your Poks"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
