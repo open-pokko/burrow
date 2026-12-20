@@ -248,11 +248,15 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
         }
         std::thread::sleep(Duration::from_millis(40));
     };
-    // A program left in the background may keep the pipes open: don't wait for it.
+    // A program left in the background may keep the pipes open, and keep writing: don't wait for it.
     let drain = |receiver: std::sync::mpsc::Receiver<Vec<u8>>| {
         let mut all = Vec::new();
+        let end = Instant::now() + Duration::from_secs(1);
         while let Ok(chunk) = receiver.recv_timeout(Duration::from_millis(200)) {
             all.extend(chunk);
+            if Instant::now() > end {
+                break;
+            }
         }
         String::from_utf8_lossy(&all).into_owned()
     };
@@ -266,4 +270,17 @@ fn run(command: &str, home: &Path) -> Result<Value, String> {
         None => return Err(clip(format!("Arrêtée après {} s.\n{output}", TIMEOUT.as_secs()))),
     };
     Ok(json!({ "output": clip(output), "code": code }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chatty_program_left_running_does_not_hold_the_answer() {
+        let started = Instant::now();
+        let answer = run("(for i in $(seq 200); do echo tick; sleep 0.05; done) & echo started", Path::new("/tmp")).unwrap();
+        assert!(answer["output"].as_str().unwrap().starts_with("started"), "{answer}");
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    }
 }
