@@ -486,6 +486,7 @@ pub fn watch(url: String, token: String) {
         .unwrap_or_default();
     let mut seen: VecDeque<String> = VecDeque::new();
     let mut last_len: HashMap<PathBuf, u64> = HashMap::new();
+    let mut waiting = false;
     loop {
         std::thread::sleep(Duration::from_secs(5));
         if configured().is_none() {
@@ -515,22 +516,35 @@ pub fn watch(url: String, token: String) {
                 continue;
             }
             let Ok(bytes) = read_from(&inbox, from) else { continue };
-            sizes.insert(inbox.clone(), len);
-            changed = true;
+            let mut delivered = true;
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
             for message in split_mbox(&bytes).iter().filter_map(|m| parse(m)) {
                 // The first sync brings old mail: only what arrived in the last hour is news.
                 if seen.contains(&message.id) || (message.date > 0 && now - message.date > 3600) {
                     continue;
                 }
+                let body = json!({ "kind": "mail", "mail": { "from": message.from, "subject": message.subject, "date": message.date, "text": message.text } });
+                match crate::link::post(&url, "/api/nest/event", Some(&token), body, 30) {
+                    // Open-Pokko is restarting or out of reach: the same messages again in a moment.
+                    Err((status, error)) if status == 0 || status >= 500 => {
+                        if !waiting {
+                            eprintln!("Mail not delivered to Open-Pokko yet: {error}");
+                        }
+                        waiting = true;
+                        delivered = false;
+                        break;
+                    }
+                    Err((_, error)) => eprintln!("Mail not delivered to Open-Pokko: {error}"),
+                    Ok(_) => waiting = false,
+                }
                 seen.push_back(message.id.clone());
                 if seen.len() > 500 {
                     seen.pop_front();
                 }
-                let body = json!({ "kind": "mail", "mail": { "from": message.from, "subject": message.subject, "date": message.date, "text": message.text } });
-                if let Err((_, error)) = crate::link::post(&url, "/api/nest/event", Some(&token), body, 30) {
-                    eprintln!("Mail not delivered to Open-Pokko: {error}");
-                }
+            }
+            if delivered {
+                sizes.insert(inbox.clone(), len);
+                changed = true;
             }
         }
         if changed {
