@@ -112,7 +112,45 @@ fn adopt() -> Result<(), String> {
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())
 }
 
+extern "C" fn pass_on(signal: libc::c_int) {
+    unsafe { libc::kill(-1, signal) };
+}
+
+/// In a container the agent is the first process: every program left running ends up its child, and
+/// `docker stop` asks it, and only it, to stop. So it splits in two: a small first process that buries
+/// those programs and passes a stop on to all of them (Chromium and Thunderbird then save what they
+/// have), and the agent itself, which returns from here.
+fn init() {
+    if std::process::id() != 1 {
+        return;
+    }
+    let agent = unsafe { libc::fork() };
+    if agent <= 0 {
+        return; // the agent, or no fork possible: run as before
+    }
+    unsafe {
+        libc::signal(libc::SIGTERM, pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGINT, pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+    let mut status = 0;
+    loop {
+        let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
+        if pid == agent || (pid < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)) {
+            break;
+        }
+    }
+    // The agent is gone: the others are asked to go too, and given a few seconds.
+    unsafe { libc::kill(-1, libc::SIGTERM) };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while std::time::Instant::now() < end && unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } >= 0 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let code = if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) };
+    std::process::exit(code);
+}
+
 fn run() -> Result<(), String> {
+    init();
     adopt()?;
     let text = std::fs::read_to_string(config_path()).map_err(|_| "This burrow is not connected yet: run `pokko-burrow pair <url> <name>`.")?;
     let config: Config = serde_json::from_str(&text).map_err(|e| e.to_string())?;
