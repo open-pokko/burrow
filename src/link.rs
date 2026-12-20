@@ -34,6 +34,17 @@ pub fn post(url: &str, path: &str, token: Option<&str>, body: Value, timeout: u6
     }
 }
 
+/// An answer, sent again while Open-Pokko restarts: it waits for it more than two minutes. `waits`: the pauses between tries.
+fn send_answer(url: &str, token: &str, body: Value, waits: &[u64]) {
+    for wait in waits {
+        std::thread::sleep(Duration::from_millis(*wait));
+        match post(url, "/api/nest/result", Some(token), body.clone(), 60) {
+            Err((status, _)) if status == 0 || status >= 500 => continue,
+            _ => return,
+        }
+    }
+}
+
 fn handle(mode: Mode, job: &Value, instance: &str) -> Value {
     let home = home();
     let kind = job["kind"].as_str().unwrap_or("");
@@ -149,7 +160,7 @@ pub fn listen(config: Config, mode: Mode) {
                     std::thread::spawn(move || {
                         let result = handle(mode, &job, &config.url);
                         let body = json!({ "id": job["id"], "result": result });
-                        let _ = post(&config.url, "/api/nest/result", Some(&config.token), body, 60);
+                        send_answer(&config.url, &config.token, body, &[0, 2_000, 5_000, 10_000, 20_000, 30_000]);
                     });
                 }
             }
@@ -162,5 +173,30 @@ pub fn listen(config: Config, mode: Mode) {
                 std::thread::sleep(Duration::from_secs(if status == 401 { 300 } else { 5 }));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn an_answer_survives_a_restart_of_open_pokko() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let tries = std::thread::spawn(move || {
+            let mut tries = 0;
+            for status in ["503 Service Unavailable", "200 OK"] {
+                let (mut client, _) = server.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let _ = client.read(&mut request);
+                let _ = write!(client, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                tries += 1;
+            }
+            tries
+        });
+        send_answer(&url, "token", json!({ "id": "a", "result": {} }), &[0, 10, 10]);
+        assert_eq!(tries.join().unwrap(), 2);
     }
 }
