@@ -671,10 +671,11 @@ pub fn decode_words(value: &str) -> String {
     out.replace('\u{0}', "")
 }
 
-fn body_text(head: &str, body: &[u8]) -> (String, bool) {
+/// `depth`: parts inside parts, as deep as real mail goes, no deeper.
+fn body_text(head: &str, body: &[u8], depth: usize) -> (String, bool) {
     let kind = header(head, "Content-Type");
     let lower = kind.to_ascii_lowercase();
-    if lower.starts_with("multipart/") {
+    if lower.starts_with("multipart/") && depth < 8 {
         let boundary = param(&kind, "boundary");
         if boundary.is_empty() {
             return (String::new(), false);
@@ -693,7 +694,7 @@ fn body_text(head: &str, body: &[u8]) -> (String, bool) {
             let part = &text[window[0]..window[1] - marker.len()];
             let part = part.strip_prefix(b"\r\n").or_else(|| part.strip_prefix(b"\n")).unwrap_or(part);
             let (h, b) = split_head(part);
-            let (found, is_html) = body_text(&h, b);
+            let (found, is_html) = body_text(&h, b, depth + 1);
             if !found.trim().is_empty() && !is_html {
                 return (found, false);
             }
@@ -796,7 +797,7 @@ pub fn parse(raw: &[u8]) -> Option<Message> {
     if from.is_empty() && subject.is_empty() {
         return None;
     }
-    let (text, _) = body_text(&head, body);
+    let (text, _) = body_text(&head, body, 0);
     let text: String = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
     Some(Message {
         id: if id.is_empty() { format!("{from}|{subject}") } else { id },
@@ -860,6 +861,19 @@ mod tests {
             let raw = format!("{}é: x\nFrom: Zoé <z@x.fr>\nSubject: {}é\n\nCoucou\n", "a".repeat(pad), "b".repeat(pad));
             assert_eq!(parse(raw.as_bytes()).unwrap().text, "Coucou");
         }
+    }
+
+    #[test]
+    fn a_message_folded_in_itself_thousands_of_times_is_survived() {
+        let mut raw = String::from("From: a@b.c\nSubject: x\n");
+        for n in 0..20_000 {
+            raw.push_str(&format!("Content-Type: multipart/mixed; boundary=b{n}x\n\n--b{n}x\n"));
+        }
+        raw.push_str("\nend\n");
+        for n in (0..20_000).rev() {
+            raw.push_str(&format!("--b{n}x--\n"));
+        }
+        assert!(parse(raw.as_bytes()).is_some());
     }
 
     #[test]
