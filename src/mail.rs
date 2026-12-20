@@ -585,7 +585,7 @@ fn header(head: &str, name: &str) -> String {
             value.push_str(line.trim());
         } else if inside {
             break;
-        } else if line.len() > name.len() && line[..name.len()].eq_ignore_ascii_case(name) && line.as_bytes()[name.len()] == b':' {
+        } else if line.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name)) && line.as_bytes().get(name.len()) == Some(&b':') {
             value = line[name.len() + 1..].trim().to_string();
             inside = true;
         }
@@ -851,6 +851,15 @@ mod tests {
         assert_eq!(item.attachments, 1);
         assert_eq!(item.message.text, "Soldes");
         assert!(listed(b"From: Jo <jo@x.fr>\r\nSubject: Salut\r\n\r\nCoucou\r\n".to_vec(), 0).unwrap().unread);
+    }
+
+    #[test]
+    fn an_accent_in_a_header_is_only_an_accent() {
+        // « é » right where the name of a longer header would end.
+        for pad in 0..30 {
+            let raw = format!("{}é: x\nFrom: Zoé <z@x.fr>\nSubject: {}é\n\nCoucou\n", "a".repeat(pad), "b".repeat(pad));
+            assert_eq!(parse(raw.as_bytes()).unwrap().text, "Coucou");
+        }
     }
 
     #[test]
