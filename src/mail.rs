@@ -602,10 +602,16 @@ fn param(value: &str, name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Windows-1252 puts letters where Latin-1 has control codes: ’ “ ” € œ … Browsers read Latin-1 this way too.
+const CP1252: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
+    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+];
+
 fn charset_text(bytes: &[u8], charset: &str) -> String {
     let c = charset.to_ascii_lowercase();
     if c.contains("8859") || c.contains("1252") || c.contains("latin") {
-        bytes.iter().map(|b| *b as char).collect()
+        bytes.iter().map(|&b| if (0x80..0xa0).contains(&b) { CP1252[b as usize - 0x80] } else { b as char }).collect()
     } else {
         String::from_utf8_lossy(bytes).into_owned()
     }
@@ -874,6 +880,14 @@ mod tests {
             raw.push_str(&format!("--b{n}x--\n"));
         }
         assert!(parse(raw.as_bytes()).is_some());
+    }
+
+    #[test]
+    fn the_apostrophe_of_outlook_is_readable() {
+        let raw = b"From: a@b.c\nSubject: =?Windows-1252?Q?L=92offre_=E0_10_=80?=\nContent-Type: text/plain; charset=\"Windows-1252\"\nContent-Transfer-Encoding: quoted-printable\n\nL=92agenda co=FBte 5 =80\n";
+        let message = parse(raw).unwrap();
+        assert_eq!(message.subject, "L’offre à 10 €");
+        assert_eq!(message.text, "L’agenda coûte 5 €");
     }
 
     #[test]
