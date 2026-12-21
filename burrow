@@ -31,7 +31,7 @@ full() {
 
 build() { docker build -t "$IMAGE" .; }
 
-start_container() { # name, mode, memory, network
+start_container() { # name, mode, memory, network, then any other docker option
   docker run -d --name "pokko-burrow-$1" \
     --label pokko.burrow="$1" --label pokko.mode="$2" --label pokko.memory="$3" --label pokko.network="$4" \
     --network "$4" \
@@ -41,19 +41,51 @@ start_container() { # name, mode, memory, network
     --add-host host.docker.internal:host-gateway \
     -e BURROW_MODE="$2" -e TZ="${TZ:-$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed "s#.*zoneinfo/##")}" \
     -v "pokko-burrow-$1:/home/pok" \
-    "$IMAGE" >/dev/null
+    "${@:5}" "$IMAGE" >/dev/null
+}
+
+# The new container replaces the old one only once it runs: if it can't start, the old one comes back.
+update_one() { # name
+  local container="pokko-burrow-$1" old="pokko-burrow-$1.old" mode memory network made running line extra=()
+  mode=$(docker inspect -f '{{index .Config.Labels "pokko.mode"}}' "$container")
+  memory=$(docker inspect -f '{{index .Config.Labels "pokko.memory"}}' "$container")
+  network=$(docker inspect -f '{{index .Config.Labels "pokko.network"}}' "$container")
+  made=$(docker inspect -f '{{index .Config.Labels "pokko.made-by"}}' "$container")
+  running=$(docker inspect -f '{{.State.Running}}' "$container")
+  [[ -z "$made" ]] || extra+=(--label "pokko.made-by=$made")
+  # A burrow made by Open-Pokko got its address and token this way. By name only, so that the token
+  # never shows in the list of processes.
+  local -x BURROW_URL="" BURROW_TOKEN=""
+  while IFS= read -r line; do
+    case "$line" in
+      BURROW_URL=*) BURROW_URL=${line#*=}; extra+=(-e BURROW_URL) ;;
+      BURROW_TOKEN=*) BURROW_TOKEN=${line#*=}; extra+=(-e BURROW_TOKEN) ;;
+    esac
+  done < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container")
+  # Without this, going back below could remove the only copy.
+  if ! docker stop "$container" >/dev/null || ! docker rename "$container" "$old"; then
+    [[ "$running" != true ]] || docker start "$container" >/dev/null
+    echo "\"$1\" could not be updated: it stays as it was." >&2
+    return 1
+  fi
+  if ! start_container "$1" "$mode" "$memory" "${network:-bridge}" ${extra[@]+"${extra[@]}"}; then
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker rename "$old" "$container"
+    [[ "$running" != true ]] || docker start "$container" >/dev/null
+    echo "\"$1\" could not be updated: it stays as it was." >&2
+    return 1
+  fi
+  docker rm "$old" >/dev/null || true
+  if [[ "$running" == true ]]; then echo "\"$1\" updated."; else docker stop "$container" >/dev/null; echo "\"$1\" updated, still asleep."; fi
 }
 
 update_all() {
   build
+  local name failed=0
   for name in $(docker ps -a --filter label=pokko.burrow --format '{{.Label "pokko.burrow"}}'); do
-    mode=$(docker inspect -f '{{index .Config.Labels "pokko.mode"}}' "pokko-burrow-$name")
-    memory=$(docker inspect -f '{{index .Config.Labels "pokko.memory"}}' "pokko-burrow-$name")
-    network=$(docker inspect -f '{{index .Config.Labels "pokko.network"}}' "pokko-burrow-$name")
-    docker rm -f "pokko-burrow-$name" >/dev/null
-    start_container "$name" "$mode" "$memory" "${network:-bridge}"
-    echo "\"$name\" updated."
+    update_one "$name" || failed=1
   done
+  return $failed
 }
 
 # Every night at 4: pull the new code and, only if there is some, rebuild and restart the burrows.

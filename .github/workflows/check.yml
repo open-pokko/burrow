@@ -23,6 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
+      - run: ./tests/update.sh
       - run: docker build .
 
   # The image Open-Pokko uses when it makes a burrow itself (Ordinateurs → Create a desktop).
