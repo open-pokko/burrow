@@ -2,11 +2,15 @@
 FROM rust:1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+# The libraries first, with an empty program: they are only compiled again when they change.
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -r src
 COPY src ./src
-RUN cargo build --release --locked
+RUN touch src/main.rs && cargo build --release --locked
 
 # The desktop
 FROM debian:trixie-slim
+# Docker keeps what it installed until this changes. GitHub gives today's date: its images always have the latest security fixes.
+ARG DAY=
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb x11-utils x11-xserver-utils openbox tint2 xdotool wmctrl maim tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng imagemagick xterm xdg-utils dbus-x11 \
       chromium thunderbird fonts-dejavu fonts-liberation fonts-noto-color-emoji \
